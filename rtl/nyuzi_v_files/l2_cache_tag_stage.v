@@ -52,14 +52,14 @@ module l2_cache_tag_stage (
 	input l2r_update_tag_valid;
 	input wire [18:0] l2r_update_tag_value;
 	input l2r_update_lru_en;
-	input wire l2r_update_lru_hit_way;
+	input wire [1:0] l2r_update_lru_hit_way;
 	output reg l2t_request_valid;
 	output reg [612:0] l2t_request;
 	output wire [0:3] l2t_valid;
 	output wire [75:0] l2t_tag;
 	output wire [0:3] l2t_dirty;
 	output reg l2t_l2_fill;
-	output wire l2t_fill_way;
+	output wire [1:0] l2t_fill_way;
 	output reg [255:0] l2t_data_from_memory;
 	output reg l2t_restarted_flush;
 	output wire l2t_init_busy;
@@ -79,9 +79,11 @@ module l2_cache_tag_stage (
 			valid_reset_ctr <= valid_reset_ctr + 1'b1;
 	wire l2a_request_valid_gated;
 	assign l2a_request_valid_gated = (l2a_request_valid && !valid_reset_active);
+	// FIX K3: the tag, valid, dirty and data arrays are 4-way, but the LRU was built for 2 ways
+	// with a 1-bit fill_way, so fills only ever used ways 0 and 1 (half the L2 was dead).
 	cache_lru #(
 		.NUM_SETS(128),
-		.NUM_WAYS(2)
+		.NUM_WAYS(4)
 	) cache_lru(
 		.fill_en(l2a_l2_fill),
 		.fill_set(l2a_request[582-:7]),

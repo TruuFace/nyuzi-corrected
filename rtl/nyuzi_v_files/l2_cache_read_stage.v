@@ -57,7 +57,7 @@ module l2_cache_read_stage (
 	input [0:3] l2t_dirty;
 	input l2t_l2_fill;
 	input l2t_restarted_flush;
-	input wire l2t_fill_way;
+	input wire [1:0] l2t_fill_way;
 	input wire [255:0] l2t_data_from_memory;
 	output wire [3:0] l2r_update_dirty_en;
 	output wire [6:0] l2r_update_dirty_set;
@@ -67,7 +67,7 @@ module l2_cache_read_stage (
 	output wire l2r_update_tag_valid;
 	output wire [18:0] l2r_update_tag_value;
 	output wire l2r_update_lru_en;
-	output wire l2r_update_lru_hit_way;
+	output wire [1:0] l2r_update_lru_hit_way;
 	input l2u_write_en;
 	input [8:0] l2u_write_addr;
 	input wire [255:0] l2u_write_data;
@@ -125,7 +125,11 @@ module l2_cache_read_stage (
 			assign hit_way_oh[way_idx] = (l2t_request[601-:19] == l2t_tag[(3 - way_idx) * 19+:19]) && l2t_valid[way_idx];
 		end
 	endgenerate
-	assign cache_hit = (|hit_way_oh && l2t_request_valid) && !mode_resilient;
+	// FIX R3: RESILIENT disabled L2 hits. The L2 is write-back, so it holds the only copy of dirty
+	// lines: a forced miss refetched stale data from FRAM, the fill then allocated a second way with
+	// the same tag (duplicate tags), and the fill data was not written (see update stage). L2 hits
+	// stay enabled in every mode; RESILIENT's protection is the per-load L1D refetch.
+	assign cache_hit = |hit_way_oh && l2t_request_valid;
 	oh_to_idx #(.NUM_SIGNALS(4)) oh_to_idx_hit_way(
 		.one_hot(hit_way_oh),
 		.index(hit_way_idx)

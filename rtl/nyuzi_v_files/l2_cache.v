@@ -103,7 +103,7 @@ module l2_cache (
 	wire [6:0] l2r_update_dirty_set;
 	wire l2r_update_dirty_value;
 	wire l2r_update_lru_en;
-	wire l2r_update_lru_hit_way;
+	wire [1:0] l2r_update_lru_hit_way;
 	wire [3:0] l2r_update_tag_en;
 	wire [6:0] l2r_update_tag_set;
 	wire l2r_update_tag_valid;
@@ -111,7 +111,7 @@ module l2_cache (
 	wire [18:0] l2r_writeback_tag;
 	wire [255:0] l2t_data_from_memory;
 	wire [0:3] l2t_dirty;
-	wire l2t_fill_way;
+	wire [1:0] l2t_fill_way;
 	wire l2t_l2_fill;
 	wire [612:0] l2t_request;
 	wire l2t_request_valid;

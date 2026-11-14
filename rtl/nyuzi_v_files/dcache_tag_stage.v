@@ -7,6 +7,9 @@
 /* verilator lint_off UNUSEDPARAM */
 /* END AUTO VERILATOR LINT WAIVERS */
 module dcache_tag_stage (
+	dd_inval_en,
+	dd_inval_way_oh,
+	dd_inval_set,
 	clk,
 	reset,
 	of_operand1,
@@ -115,6 +118,9 @@ module dcache_tag_stage (
 	input wire [3:0] l2i_dtag_update_set;
 	input wire [21:0] l2i_dtag_update_tag;
 	input l2i_dtag_update_valid;
+	input dd_inval_en;
+	input [3:0] dd_inval_way_oh;
+	input [3:0] dd_inval_set;
 	input l2i_snoop_en;
 	input wire [3:0] l2i_snoop_set;
 	output wire [0:3] dt_snoop_valid;
@@ -199,12 +205,20 @@ module dcache_tag_stage (
 			always @(posedge clk or posedge reset)
 				if (reset)
 					line_valid <= {16 {1'sb0}};
-				else if (l2i_dtag_update_en_oh[way_idx])
-					line_valid[l2i_dtag_update_set] <= l2i_dtag_update_valid;
+				else begin
+					// FIX E3: invalidate a line flagged by the data stage (uncorrectable ECC error or
+					// multi-way hit). A refill in the same cycle wins, since it writes fresh data.
+					if (dd_inval_en && dd_inval_way_oh[way_idx])
+						line_valid[dd_inval_set] <= 1'b0;
+					if (l2i_dtag_update_en_oh[way_idx])
+						line_valid[l2i_dtag_update_set] <= l2i_dtag_update_valid;
+				end
 			always @(posedge clk) begin
 				if (cache_load_en)
 					if (l2i_dtag_update_en_oh[way_idx] && (l2i_dtag_update_set == request_addr_nxt[8-:4]))
 						dt_valid_r[way_idx] <= l2i_dtag_update_valid;
+					else if (dd_inval_en && dd_inval_way_oh[way_idx] && (dd_inval_set == request_addr_nxt[8-:4]))
+						dt_valid_r[way_idx] <= 1'b0;
 					else
 						dt_valid_r[way_idx] <= line_valid[request_addr_nxt[8-:4]];
 				if (l2i_snoop_en)

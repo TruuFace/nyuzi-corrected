@@ -65,7 +65,9 @@ module adaptive_mode_manager (
 		protected_to_resilient = 1'b0;
 		protected_to_normal = 1'b0;
 		resilient_to_protected = 1'b0;
-		if ((window_corrected_error_count >= CORR_ERR_THRESH_NORMAL) || (window_miss_count >= MISS_COUNT_THRESH_NORMAL))
+		// FIX A1: an uncorrectable error seen in NORMAL also escalates (it was ignored, so a
+		// window full of double-bit errors left the core in NORMAL).
+		if (((window_corrected_error_count >= CORR_ERR_THRESH_NORMAL) || (window_uncorrectable_error_count != 32'd0)) || (window_miss_count >= MISS_COUNT_THRESH_NORMAL))
 			normal_to_protected = 1'b1;
 		if ((window_uncorrectable_error_count != 32'd0) || ((window_corrected_error_count >= CORR_ERR_THRESH_PROTECT) && (window_miss_count >= MISS_COUNT_THRESH_PROTECT)))
 			protected_to_resilient = 1'b1;
@@ -462,7 +464,8 @@ module nyuzi (
 				.l2i_request_valid(l2i_request_valid[core_idx]),
 				.l2i_request(l2i_request[core_idx * 613+:613]),
 				.l2_ready(l2_ready[core_idx]),
-				.thread_en(thread_en[core_idx * 4+:4]),
+				// FIX T1: pass all 8 thread enables (was a 4-bit slice, so threads 4-7 could never start).
+				.thread_en(thread_en[core_idx * 8+:8]),
 				.ior_request_valid(ior_request_valid[core_idx]),
 				.ior_request(ior_request[core_idx * 68+:68]),
 				.ii_ready(ii_ready[core_idx]),

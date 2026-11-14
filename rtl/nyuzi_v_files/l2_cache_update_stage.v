@@ -59,7 +59,8 @@ module l2_cache_update_stage (
 			assign l2u_write_data[byte_lane * 8+:8] = (l2r_request[512 + byte_lane] && update_data ? l2r_request[byte_lane * 8+:8] : original_data[byte_lane * 8+:8]);
 		end
 	endgenerate
-	assign l2u_write_en = (l2r_request_valid && !mode_resilient) && (l2r_l2_fill || (l2r_cache_hit && ((l2r_request[605-:3] == L2REQ_STORE) || (l2r_request[605-:3] == L2REQ_STORE_SYNC))));
+	// FIX R3: fills and store hits are written in every mode (RESILIENT dropped them, losing stores).
+	assign l2u_write_en = l2r_request_valid && (l2r_l2_fill || (l2r_cache_hit && ((l2r_request[605-:3] == L2REQ_STORE) || (l2r_request[605-:3] == L2REQ_STORE_SYNC))));
 	assign l2u_write_addr = l2r_hit_cache_idx;
 	localparam [2:0] L2REQ_DINVALIDATE = 6;
 	localparam [2:0] L2REQ_FLUSH = 4;

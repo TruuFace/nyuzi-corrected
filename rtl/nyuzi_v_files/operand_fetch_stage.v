@@ -84,77 +84,52 @@ module operand_fetch_stage (
         );
 
         // -------------------------------------------------------
-        // Vector register file (SRAM-backed, Target 1.5)
+        // Vector register file
+        // FIX V1: the SRAM-backed vector_rf_backing took 4 to 8 cycles to read a vector register.
+        // While it was busy, of_instruction_valid was forced low, so the instructions issued behind
+        // the read were silently dropped (no rollback), and the instruction that started the read
+        // went down the pipe with the previous read's data. Any scalar load also starts a vector
+        // read (has_vector1 is set for loads, as in the original decoder), so ordinary code lost
+        // instructions. This restores the original Nyuzi structure: one 2R1W array per lane with
+        // a one-cycle registered read, the same timing as the scalar register file.
         // -------------------------------------------------------
         wire [255:0] vector_val1;
         wire [255:0] vector_val2;
-        wire         vrf_rd1_busy;
-        wire         vrf_rd2_busy;
-
-        wire vrf_rd1_en = ts_instruction_valid && ts_instruction[89];
-        wire vrf_rd2_en = ts_instruction_valid && ts_instruction[83];
-        wire vrf_busy   = vrf_rd1_busy || vrf_rd2_busy;
-
-        vector_rf_backing vrf (
-                .clk(clk),
-                .reset(reset),
-                .vccd1(vccd1),
-                .vssd1(vssd1),
-                .rd1_en(vrf_rd1_en),
-                .rd1_thread(ts_thread_idx),
-                .rd1_reg(ts_instruction[88-:5]),
-                .rd1_data(vector_val1),
-                .rd1_busy(vrf_rd1_busy),
-                .rd2_en(vrf_rd2_en),
-                .rd2_thread(ts_thread_idx),
-                .rd2_reg(ts_instruction[82-:5]),
-                .rd2_data(vector_val2),
-                .rd2_busy(vrf_rd2_busy),
-                .wr_en(wb_writeback_en && wb_writeback_vector),
-                .wr_thread(wb_writeback_thread_idx),
-                .wr_reg(wb_writeback_reg),
-                .wr_mask(wb_writeback_mask[7:0]),
-                .wr_data(wb_writeback_value)
-        );
-
-        // -------------------------------------------------------
-        // Thread suspend/resume from vector RF busy
-        // Track which thread triggered the refill
-        // -------------------------------------------------------
-        reg [2:0] suspended_thread_idx;
-        reg       vrf_was_busy;
-
-        always @(posedge clk or posedge reset) begin
-            if (reset) begin
-                suspended_thread_idx <= 3'd0;
-                vrf_was_busy         <= 1'b0;
-            end else begin
-                vrf_was_busy <= vrf_busy;
-                if (vrf_busy && !vrf_was_busy)
-                    // Latch thread index when refill starts
-                    suspended_thread_idx <= ts_thread_idx;
-            end
-        end
-
-        wire vrf_done = vrf_was_busy && !vrf_busy;
-
-        assign of_suspend_thread = vrf_busy ? (8'b1 << suspended_thread_idx) : 8'b0;
-        assign of_resume_thread  = vrf_done ? (8'b1 << suspended_thread_idx) : 8'b0;
-
+        genvar lane;
+        generate
+                for (lane = 0; lane < NUM_VECTOR_LANES; lane = lane + 1) begin : vector_lane_gen
+                        sram_2r1w_macro #(
+                                .DATA_WIDTH(32),
+                                .SIZE(256),
+                                ._sv2v_width_READ_DURING_WRITE(64),
+                                .READ_DURING_WRITE("NEW_DATA")
+                        ) vector_registers (
+                                .read1_en(ts_instruction_valid && ts_instruction[89]),
+                                .read1_addr({ts_thread_idx, ts_instruction[88-:5]}),
+                                .read1_data(vector_val1[lane * 32+:32]),
+                                .read2_en(ts_instruction_valid && ts_instruction[83]),
+                                .read2_addr({ts_thread_idx, ts_instruction[82-:5]}),
+                                .read2_data(vector_val2[lane * 32+:32]),
+                                .write_en(wb_writeback_en && wb_writeback_vector && wb_writeback_mask[lane]),
+                                .write_addr({wb_writeback_thread_idx, wb_writeback_reg}),
+                                .write_data(wb_writeback_value[lane * 32+:32]),
+                                .clk(clk),
+                                .vccd1(vccd1),
+                                .vssd1(vssd1)
+                        );
+                end
+        endgenerate
+        assign of_suspend_thread = 8'b0;
+        assign of_resume_thread  = 8'b0;
         // -------------------------------------------------------
         // Pipeline registers
-        // Suppress of_instruction_valid while RF refill in progress
         // -------------------------------------------------------
         always @(posedge clk or posedge reset) begin
                 if (reset)
                         of_instruction_valid <= 1'b0;
-                else begin
-                        if (vrf_busy)
-                                of_instruction_valid <= 1'b0;
-                        else
-                                of_instruction_valid <= ts_instruction_valid &&
-                                    (!wb_rollback_en || (wb_rollback_thread_idx != ts_thread_idx));
-                end
+                else
+                        of_instruction_valid <= ts_instruction_valid &&
+                            (!wb_rollback_en || (wb_rollback_thread_idx != ts_thread_idx));
         end
 
         always @(posedge clk) begin

@@ -7,6 +7,9 @@
 /* verilator lint_off UNUSEDPARAM */
 /* END AUTO VERILATOR LINT WAIVERS */
 module dcache_data_stage (
+	dd_inval_en,
+	dd_inval_way_oh,
+	dd_inval_set,
 	clk,
 	reset,
 	dd_load_sync_pending,
@@ -121,7 +124,11 @@ module dcache_data_stage (
 	output reg [2:0] dd_thread_idx;
 	output reg [31:0] dd_request_vaddr;
 	output reg [2:0] dd_subcycle;
-	output reg dd_rollback_en;
+	output wire dd_rollback_en;
+	output wire dd_inval_en;
+	output wire [3:0] dd_inval_way_oh;
+	output wire [3:0] dd_inval_set;
+	reg dd_rollback_en_r;
 	output reg [31:0] dd_rollback_pc;
 	localparam CACHE_LINE_BITS = 256;
 	output wire [255:0] dd_load_data;
@@ -162,8 +169,8 @@ module dcache_data_stage (
 	input wire [1:0] wb_rollback_pipeline;
 	output reg dd_perf_dcache_hit;
 	output reg dd_perf_dcache_miss;
-	output reg dd_perf_dcache_corr_error;
-	output reg dd_perf_dcache_uncorr_error;
+	output wire dd_perf_dcache_corr_error;
+	output wire dd_perf_dcache_uncorr_error;
 	output reg dd_perf_dtlb_miss;
 	wire memory_access_req;
 	wire cached_access_req;
@@ -250,7 +257,7 @@ module dcache_data_stage (
 			ecc_encode_cache_line = encoded_ecc;
 		end
 	endfunction
-	assign dd_load_data = (mode_protected ? corrected_dd_load_data : raw_dd_load_data);
+	assign dd_load_data = ((mode_protected || mode_resilient) ? corrected_dd_load_data : raw_dd_load_data);
 	idx_to_oh #(
 		.NUM_SIGNALS(CACHE_LINE_WORDS),
 		._sv2v_width_DIRECTION(32),
@@ -355,7 +362,7 @@ module dcache_data_stage (
 		end
 	end
 	assign cache_hit_raw = (|way_hit_oh && (!sync_access_req || dd_load_sync_pending[dt_thread_idx])) && dt_tlb_hit;
-	assign protected_cache_anomaly = (((mode_protected && cached_load_req) && !tlb_miss) && !any_fault) && way_multi_hit;
+	assign protected_cache_anomaly = ((((mode_protected || mode_resilient) && cached_load_req) && !tlb_miss) && !any_fault) && way_multi_hit;
 	idx_to_oh #(
 		.NUM_SIGNALS(CACHE_LINE_WORDS),
 		._sv2v_width_DIRECTION(32),
@@ -431,6 +438,17 @@ module dcache_data_stage (
 		.one_hot(way_hit_oh),
 		.index(way_hit_idx)
 	);
+	// FIX A2: scrub. When PROTECTED corrects a single-bit error, the corrected line is written back
+	// into the L1D the next cycle (if the L2 response path is not using the write port), so the
+	// upset does not stay in the array and keep counting errors. Without this, one upset kept the
+	// controller in PROTECTED forever because every access to that line reported an error.
+	reg scrub_pending;
+	reg [5:0] scrub_addr;
+	reg [255:0] scrub_line;
+	wire scrub_write = scrub_pending && !l2i_ddata_update_en;
+	wire l1d_write_en = l2i_ddata_update_en || scrub_write;
+	wire [5:0] l1d_write_addr = (l2i_ddata_update_en ? {l2i_ddata_update_way, l2i_ddata_update_set} : scrub_addr);
+	wire [255:0] l1d_write_data = (l2i_ddata_update_en ? l2i_ddata_update_data[255:0] : scrub_line);
 	sram_1r1w #(
 		.DATA_WIDTH(CACHE_LINE_BITS),
 		.SIZE(64),
@@ -440,12 +458,12 @@ module dcache_data_stage (
 		.read_en(cache_hit_raw && cached_load_req),
 		.read_addr({way_hit_idx, dt_request_paddr[8-:4]}),
 		.read_data(raw_dd_load_data),
-		.write_en(l2i_ddata_update_en),
-		.write_addr({l2i_ddata_update_way, l2i_ddata_update_set}),
-		.write_data(l2i_ddata_update_data),
+		.write_en(l1d_write_en),
+		.write_addr(l1d_write_addr),
+		.write_data(l1d_write_data),
 		.clk(clk)
 	);
-	assign l2i_ddata_update_ecc = ecc_encode_cache_line(l2i_ddata_update_data);
+	assign l2i_ddata_update_ecc = ecc_encode_cache_line(l1d_write_data);
 	sram_1r1w #(
 		.DATA_WIDTH(L1D_ECC_BITS),
 		.SIZE(64),
@@ -455,8 +473,8 @@ module dcache_data_stage (
 		.read_en(cache_hit_raw && cached_load_req),
 		.read_addr({way_hit_idx, dt_request_paddr[8-:4]}),
 		.read_data(raw_dd_load_ecc),
-		.write_en(l2i_ddata_update_en),
-		.write_addr({l2i_ddata_update_way, l2i_ddata_update_set}),
+		.write_en(l1d_write_en),
+		.write_addr(l1d_write_addr),
 		.write_data(l2i_ddata_update_ecc),
 		.clk(clk)
 	);
@@ -474,7 +492,12 @@ module dcache_data_stage (
 		begin
 			computed_ecc = ecc_encode_word(data_word);
 			syndrome = stored_ecc[5:0] ^ computed_ecc[5:0];
-			overall_mismatch = stored_ecc[6] ^ computed_ecc[6];
+			// FIX E2: the overall parity check must cover the bits as stored (data, stored check
+			// bits and stored overall bit). Using the recomputed check bits made the result depend
+			// on how many check bits cover the flipped data bit: single-bit errors in data bits
+			// covered by 3 or 5 check bits were reported uncorrectable, and some double-bit errors
+			// were reported correctable and miscorrected.
+			overall_mismatch = stored_ecc[6] ^ (^data_word) ^ (^stored_ecc[5:0]);
 			corrected = data_word;
 			corrected_flag = 1'b0;
 			uncorrectable_flag = 1'b0;
@@ -578,25 +601,83 @@ module dcache_data_stage (
 	wire [33:0] ecc_w5  = ecc_correct_word(raw_dd_load_data[5*32+:32],  raw_dd_load_ecc[5*7+:7]);
 	wire [33:0] ecc_w6  = ecc_correct_word(raw_dd_load_data[6*32+:32],  raw_dd_load_ecc[6*7+:7]);
 	wire [33:0] ecc_w7  = ecc_correct_word(raw_dd_load_data[7*32+:32],  raw_dd_load_ecc[7*7+:7]);
+	// FIX E3 (with K1): the L1D data and ECC arrays are registered SRAMs read in this (dd) cycle,
+	// so their output is valid one cycle later, when the load is in the writeback stage. The
+	// taped-out logic evaluated SECDED in the dd cycle, on the previous read's data, and gated
+	// correction with this cycle's request. The check now runs in the cycle the data is valid,
+	// using a flag registered with the load:
+	//  - detection in every mode (K1: it was PROTECTED-only),
+	//  - correction in PROTECTED and RESILIENT,
+	//  - uncorrectable in PROTECTED/RESILIENT: roll the load back and invalidate the line, so the
+	//    replay misses and refills a good copy from L2 (the L1D is write-through),
+	//  - corrected: write the corrected line back (scrub, FIX A2).
+	reg ecc_check_wb;
+	reg [5:0] ecc_addr_wb;
+	reg [3:0] ecc_way_oh_wb;
+	reg anomaly_wb;
+	always @(posedge clk or posedge reset)
+		if (reset) begin
+			ecc_check_wb <= 1'b0;
+			anomaly_wb <= 1'b0;
+		end else begin
+			ecc_check_wb <= cached_load_req && cache_hit && !tlb_miss && !any_fault;
+			anomaly_wb <= protected_cache_anomaly;
+		end
+	always @(posedge clk) begin
+		ecc_addr_wb <= {way_hit_idx, dt_request_paddr[8-:4]};
+		ecc_way_oh_wb <= way_hit_oh;
+	end
+	wire ecc_protect_mode = mode_protected || mode_resilient;
+	wire ecc_any_corrected = ecc_check_wb && (ecc_w0[32]|ecc_w1[32]|ecc_w2[32]|ecc_w3[32]|ecc_w4[32]|ecc_w5[32]|ecc_w6[32]|ecc_w7[32]);
+	wire ecc_any_uncorrectable = ecc_check_wb && (ecc_w0[33]|ecc_w1[33]|ecc_w2[33]|ecc_w3[33]|ecc_w4[33]|ecc_w5[33]|ecc_w6[33]|ecc_w7[33]);
+	wire ecc_rollback = ecc_protect_mode && ecc_any_uncorrectable;
 	always @(*) begin
-		if ((mode_protected && cached_load_req) && cache_hit_raw && !tlb_miss && !any_fault) begin
+		protected_ecc_corrected     = ecc_protect_mode && ecc_any_corrected;
+		protected_ecc_uncorrectable = ecc_rollback;
+		if (ecc_protect_mode && ecc_check_wb) begin
 			corrected_dd_load_data[0*32+:32]  = ecc_w0[31:0];  corrected_dd_load_data[1*32+:32]  = ecc_w1[31:0];
 			corrected_dd_load_data[2*32+:32]  = ecc_w2[31:0];  corrected_dd_load_data[3*32+:32]  = ecc_w3[31:0];
 			corrected_dd_load_data[4*32+:32]  = ecc_w4[31:0];  corrected_dd_load_data[5*32+:32]  = ecc_w5[31:0];
 			corrected_dd_load_data[6*32+:32]  = ecc_w6[31:0];  corrected_dd_load_data[7*32+:32]  = ecc_w7[31:0];
-			
-			
-			
-			
-			protected_ecc_corrected     = ecc_w0[32]|ecc_w1[32]|ecc_w2[32]|ecc_w3[32]|ecc_w4[32]|ecc_w5[32]|ecc_w6[32]|ecc_w7[32];
-			protected_ecc_uncorrectable = ecc_w0[33]|ecc_w1[33]|ecc_w2[33]|ecc_w3[33]|ecc_w4[33]|ecc_w5[33]|ecc_w6[33]|ecc_w7[33];
-		end else begin
+		end else
 			corrected_dd_load_data      = raw_dd_load_data;
-			protected_ecc_corrected     = 1'b0;
-			protected_ecc_uncorrectable = 1'b0;
-		end
 	end
-	assign cache_force_miss = (mode_resilient && cached_load_req) || (mode_protected && protected_ecc_uncorrectable);
+	assign dd_rollback_en = dd_rollback_en_r || ecc_rollback;
+	// Invalidate the line with an uncorrectable error, or every way that hit at once (multi-hit
+	// anomaly in PROTECTED/RESILIENT), so the refill leaves a single good copy.
+	assign dd_inval_en = ecc_rollback || anomaly_wb;
+	assign dd_inval_way_oh = anomaly_wb ? ecc_way_oh_wb : (4'b0001 << ecc_addr_wb[5:4]);
+	assign dd_inval_set = ecc_addr_wb[3:0];
+	assign dd_perf_dcache_corr_error = ecc_any_corrected;
+	assign dd_perf_dcache_uncorr_error = ecc_any_uncorrectable || anomaly_wb;
+	always @(posedge clk or posedge reset)
+		if (reset)
+			scrub_pending <= 1'b0;
+		else
+			scrub_pending <= protected_ecc_corrected && !ecc_any_uncorrectable;
+	always @(posedge clk) begin
+		scrub_addr <= ecc_addr_wb;
+		scrub_line <= corrected_dd_load_data;
+	end
+	// FIX R2: RESILIENT used to force every cached load to miss while also blocking L1D refills,
+	// so a load could never hit and the thread replayed it forever (livelock until the probe
+	// windows dropped the mode). Now each load is forced to miss once: the refill brings a fresh
+	// copy of the line from L2 into the L1D, and the replayed load hits that fresh copy. A per-thread
+	// flag tracks "this thread's load has already refetched".
+	reg [7:0] resilient_refetched;
+	wire resilient_force = mode_resilient && cached_load_req && !resilient_refetched[dt_thread_idx];
+	always @(posedge clk or posedge reset)
+		if (reset)
+			resilient_refetched <= 8'd0;
+		else if (!mode_resilient)
+			resilient_refetched <= 8'd0;
+		else if (cached_load_req && dt_tlb_hit && !any_fault) begin
+			if (resilient_force)
+				resilient_refetched[dt_thread_idx] <= 1'b1;
+			else if (cache_hit)
+				resilient_refetched[dt_thread_idx] <= 1'b0;
+		end
+	assign cache_force_miss = resilient_force;
 	assign cache_hit = (cache_hit_raw && !cache_force_miss) && !protected_cache_anomaly;
 	assign cache_near_miss = ((((((!cache_hit_raw && dt_tlb_hit) && cached_load_req) && |l2i_dtag_update_en_oh) && (l2i_dtag_update_set == dt_request_paddr[8-:4])) && (l2i_dtag_update_tag == dt_request_paddr[30-:22])) && !sync_access_req) && !any_fault;
 	assign dd_cache_miss = (((cached_load_req && !cache_hit) && dt_tlb_hit) && !cache_near_miss) && !any_fault;
@@ -652,20 +733,16 @@ module dcache_data_stage (
 			dd_instruction_valid <= 1'b0;
 			dd_perf_dcache_hit <= 1'b0;
 			dd_perf_dcache_miss <= 1'b0;
-			dd_perf_dcache_corr_error <= 1'b0;
-			dd_perf_dcache_uncorr_error <= 1'b0;
 			dd_perf_dtlb_miss <= 1'b0;
-			dd_rollback_en <= 1'b0;
+			dd_rollback_en_r <= 1'b0;
 			dd_suspend_thread <= 1'b0;
 			dd_trap <= 1'b0;
 		end
 		else begin
 			dd_instruction_valid <= dt_instruction_valid && !squash_instruction;
-			dd_rollback_en <= ((cached_load_req && !cache_hit) && dt_tlb_hit) && !any_fault;
+			dd_rollback_en_r <= ((cached_load_req && !cache_hit) && dt_tlb_hit) && !any_fault;
 			dd_suspend_thread <= (((cached_load_req && dt_tlb_hit) && !cache_hit) && !cache_near_miss) && !any_fault;
 			dd_trap <= any_fault || tlb_miss;
-			dd_perf_dcache_corr_error <= mode_protected && protected_ecc_corrected;
-			dd_perf_dcache_uncorr_error <= mode_protected && (protected_cache_anomaly || protected_ecc_uncorrectable);
 			dd_perf_dcache_hit <= ((cached_load_req && !any_fault) && !tlb_miss) && cache_hit;
 			dd_perf_dcache_miss <= (((cached_load_req && !any_fault) && !tlb_miss) && !cache_hit) && !cache_near_miss;
 			dd_perf_dtlb_miss <= tlb_miss;

@@ -178,6 +178,9 @@ module core (
 	wire [2:0] dd_store_bypass_thread_idx;
 	wire [255:0] dd_store_data;
 	wire dd_store_en;
+	wire dd_inval_en;
+	wire [3:0] dd_inval_way_oh;
+	wire [3:0] dd_inval_set;
 	wire [31:0] dd_store_mask;
 	wire dd_store_sync;
 	wire [2:0] dd_store_thread_idx;
@@ -583,6 +586,9 @@ module core (
 	);
 	// operand_fetch_stage instantiated at nyuzi.v level (Option A)
 	dcache_data_stage dcache_data_stage(
+		.dd_inval_en(dd_inval_en),
+		.dd_inval_way_oh(dd_inval_way_oh),
+		.dd_inval_set(dd_inval_set),
 		.clk(clk),
 		.reset(reset),
 		.dd_load_sync_pending(dd_load_sync_pending),
@@ -661,6 +667,9 @@ module core (
 		.dd_perf_dtlb_miss(dd_perf_dtlb_miss)
 	);
 	dcache_tag_stage dcache_tag_stage(
+		.dd_inval_en(dd_inval_en),
+		.dd_inval_way_oh(dd_inval_way_oh),
+		.dd_inval_set(dd_inval_set),
 		.clk(clk),
 		.reset(reset),
 		.of_operand1(of_operand1),
@@ -1142,8 +1151,12 @@ module core (
 	assign perf_events = {ix_perf_cond_branch_not_taken, ix_perf_cond_branch_taken, ix_perf_uncond_branch, dd_perf_dtlb_miss, dd_perf_dcache_hit, dd_perf_dcache_miss, ifd_perf_itlb_miss, ifd_perf_icache_hit, ifd_perf_icache_miss, ts_perf_instruction_issue, wb_perf_instruction_retire, l2i_perf_store, wb_perf_store_rollback, wb_perf_interrupt};
 	assign adaptive_dcache_hit_event = dd_perf_dcache_hit;
 	assign adaptive_dcache_miss_event = dd_perf_dcache_miss;
-	assign adaptive_dcache_corr_error_event = ecc_corr_event_q;
-	assign adaptive_dcache_uncorr_error_event = ecc_uncorr_event_q;
+	// FIX E1: the error events were delayed one cycle (ecc_*_event_q) but the adaptive counters in
+	// nyuzi.v only count an error in a cycle that also has a hit or miss event. A lone load with an
+	// error was therefore dropped from the window counts. Use the undelayed events, which are
+	// registered in the same stage and cycle as the hit/miss events.
+	assign adaptive_dcache_corr_error_event = dd_perf_dcache_corr_error;
+	assign adaptive_dcache_uncorr_error_event = dd_perf_dcache_uncorr_error;
 	performance_counters #(
 		.NUM_EVENTS(CORE_PERF_EVENTS),
 		.NUM_COUNTERS(2)
