@@ -138,6 +138,21 @@ module tb;
     if (dut.nyuzi.l2_cache.l2r_request_valid) $display("[%0d] L2R hit=%0d fill=%0d byp=%0d probe=%0d wb=%0d", cycles, dut.nyuzi.l2_cache.l2r_cache_hit, dut.nyuzi.l2_cache.l2r_l2_fill, dut.nyuzi.l2_cache.l2r_bypass_fill, dut.nyuzi.l2_cache.l2r_probe_check, dut.nyuzi.l2_cache.l2r_needs_writeback);
   end
   always @(posedge clk) if (dut.nyuzi.l2_probe_error) begin probe_err = probe_err + 1; $display("[%0d] PROBE_ERROR", cycles); end
+  // Per-window report: one line each time a stats window or a RESILIENT probe window closes.
+  integer last_win = 0, last_probe = 0;
+  always @(posedge clk) begin
+    if (dut.nyuzi.stats_window_valid) begin
+      $display("[%0d] WINDOW mode=%0d cycles=%0d acc=%0d hit=%0d miss=%0d corr=%0d uncorr=%0d", cycles, dut.nyuzi.execution_mode,
+        cycles - last_win, dut.nyuzi.stats_window_access_count, dut.nyuzi.stats_window_hit_count, dut.nyuzi.stats_window_miss_count,
+        dut.nyuzi.stats_window_corrected_error_count, dut.nyuzi.stats_window_uncorrectable_error_count);
+      last_win = cycles;
+    end
+    if (dut.nyuzi.probe_window_valid) begin
+      $display("[%0d] PROBEWIN mode=%0d cycles=%0d acc=%0d corr=%0d uncorr=%0d", cycles, dut.nyuzi.execution_mode,
+        cycles - last_probe, dut.nyuzi.probe_window_access_count, dut.nyuzi.probe_window_corrected_error_count, dut.nyuzi.probe_window_uncorrectable_error_count);
+      last_probe = cycles;
+    end
+  end
   // +FORCEMODE=n holds the execution mode at n (0 NORMAL, 1 PROTECTED, 2 RESILIENT) for cost measurements.
   always @(negedge clk) if (force_mode >= 0) dut.nyuzi.execution_mode_ctrl_u.execution_mode <= force_mode[1:0];
   task dump; begin
