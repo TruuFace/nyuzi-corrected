@@ -212,8 +212,11 @@ module fp_execute_stage1 (
 					fx1_se_align_shift[lane_idx * 6+:6] <= (exp_difference < 8'd27 ? sv2v_cast_6(exp_difference) : 6'd27);
 				fx1_ftoi_lshift[lane_idx * 6+:6] <= ftoi_lshift_nxt;
 				if (imul) begin
-					fx1_multiplicand[lane_idx * 32+:32] <= of_operand1[lane_idx * 32+:32];
-					fx1_multiplier[lane_idx * 32+:32] <= of_operand2[lane_idx * 32+:32];
+					// FIX F1: integer multiply ignored the subcycle and always took lanes 0-3,
+					// so lanes 4-7 of a vector mull/mulh got lanes 0-3's products. Use the folded
+					// operands (fop1/fop2), as the float paths do.
+					fx1_multiplicand[lane_idx * 32+:32] <= fop1;
+					fx1_multiplier[lane_idx * 32+:32] <= fop2;
 				end
 				else begin
 					fx1_multiplicand[lane_idx * 32+:32] <= sv2v_cast_32(full_significand1);

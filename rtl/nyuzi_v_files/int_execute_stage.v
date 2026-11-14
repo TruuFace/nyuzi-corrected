@@ -307,7 +307,9 @@ module int_execute_stage (
 					OP_CMPLE_U: lane_result = {{31 {1'b0}}, borrow || zero};
 					OP_SEXT8: lane_result = sv2v_cast_32($signed(lane_operand2[7:0]));
 					OP_SEXT16: lane_result = sv2v_cast_32($signed(lane_operand2[15:0]));
-					OP_SHUFFLE, OP_GETLANE: lane_result = of_operand1[~lane_operand2 * 32+:32];
+					// FIX X1: index with the low 3 bits only. ~lane_operand2 is 32 bits wide, so the
+					// part-select start was out of range (simulators wrap it, synthesis may not).
+					OP_SHUFFLE, OP_GETLANE: lane_result = of_operand1[{2'b00, ~lane_operand2[2:0]} * 32+:32];
 					OP_RECIPROCAL: lane_result = reciprocal;
 					default: lane_result = 0;
 				endcase
