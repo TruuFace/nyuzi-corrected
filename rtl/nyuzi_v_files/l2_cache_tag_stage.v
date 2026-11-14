@@ -1,0 +1,162 @@
+/* BEGIN AUTO L2 VERILATOR LINT WAIVERS */
+/* verilator lint_off ASCRANGE */
+/* verilator lint_off UNUSEDPARAM */
+/* verilator lint_off WIDTHEXPAND */
+/* END AUTO L2 VERILATOR LINT WAIVERS */
+module l2_cache_tag_stage (
+	clk,
+	reset,
+	mode_resilient,
+	l2a_request_valid,
+	l2a_request,
+	l2a_data_from_memory,
+	l2a_l2_fill,
+	l2a_restarted_flush,
+	l2r_update_dirty_en,
+	l2r_update_dirty_set,
+	l2r_update_dirty_value,
+	l2r_update_tag_en,
+	l2r_update_tag_set,
+	l2r_update_tag_valid,
+	l2r_update_tag_value,
+	l2r_update_lru_en,
+	l2r_update_lru_hit_way,
+	l2t_request_valid,
+	l2t_request,
+	l2t_valid,
+	l2t_tag,
+	l2t_dirty,
+	l2t_l2_fill,
+	l2t_fill_way,
+	l2t_data_from_memory,
+	l2t_restarted_flush
+);
+	input clk;
+	input reset;
+	input wire mode_resilient;
+	input l2a_request_valid;
+	localparam NUM_VECTOR_LANES = 8;
+	localparam CACHE_LINE_BYTES = 32;
+	localparam CACHE_LINE_BITS = 256;
+	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	input wire [612:0] l2a_request;
+	input wire [255:0] l2a_data_from_memory;
+	input l2a_l2_fill;
+	input l2a_restarted_flush;
+	input [3:0] l2r_update_dirty_en;
+	input wire [6:0] l2r_update_dirty_set;
+	input l2r_update_dirty_value;
+	input [3:0] l2r_update_tag_en;
+	input wire [6:0] l2r_update_tag_set;
+	input l2r_update_tag_valid;
+	input wire [18:0] l2r_update_tag_value;
+	input l2r_update_lru_en;
+	input wire l2r_update_lru_hit_way;
+	output reg l2t_request_valid;
+	output reg [612:0] l2t_request;
+	output reg [0:3] l2t_valid;
+	output wire [75:0] l2t_tag;
+	output wire [0:3] l2t_dirty;
+	output reg l2t_l2_fill;
+	output wire l2t_fill_way;
+	output reg [255:0] l2t_data_from_memory;
+	output reg l2t_restarted_flush;
+	localparam VALID_RESET_BITS = 7;
+	reg [6:0] valid_reset_ctr;
+	wire valid_reset_active;
+	wire [6:0] valid_reset_set;
+	assign valid_reset_active = ~valid_reset_ctr[6];
+	assign valid_reset_set = valid_reset_ctr[5:0];
+	always @(posedge clk or posedge reset)
+		if (reset)
+			valid_reset_ctr <= {7 {1'sb0}};
+		else if (valid_reset_active)
+			valid_reset_ctr <= valid_reset_ctr + 1'b1;
+	wire l2a_request_valid_gated;
+	assign l2a_request_valid_gated = (l2a_request_valid && !valid_reset_active);
+	cache_lru #(
+		.NUM_SETS(128),
+		.NUM_WAYS(2)
+	) cache_lru(
+		.fill_en(l2a_l2_fill),
+		.fill_set(l2a_request[582-:7]),
+		.fill_way(l2t_fill_way),
+		.access_en(l2a_request_valid_gated),
+		.access_set(l2a_request[582-:7]),
+		.update_en(l2r_update_lru_en),
+		.update_way(l2r_update_lru_hit_way),
+		.clk(clk),
+		.reset(reset)
+	);
+	genvar way_idx;
+	generate
+		for (way_idx = 0; way_idx < 4; way_idx = way_idx + 1) begin : way_tags_gen
+			sram_1r1w #(
+				.DATA_WIDTH(19),
+				.SIZE(128),
+				._sv2v_width_READ_DURING_WRITE(64),
+				.READ_DURING_WRITE("NEW_DATA")
+			) sram_tags(
+				.read_en(l2a_request_valid_gated),
+				.read_addr(l2a_request[582-:7]),
+				.read_data(l2t_tag[(3 - way_idx) * 19+:19]),
+				.write_en(l2r_update_tag_en[way_idx]),
+				.write_addr(l2r_update_tag_set),
+				.write_data(l2r_update_tag_value),
+				.clk(clk)
+			);
+			sram_1r1w #(
+				.DATA_WIDTH(1),
+				.SIZE(128),
+				._sv2v_width_READ_DURING_WRITE(64),
+				.READ_DURING_WRITE("NEW_DATA")
+			) sram_dirty_flags(
+				.read_en(l2a_request_valid_gated),
+				.read_addr(l2a_request[582-:7]),
+				.read_data(l2t_dirty[way_idx]),
+				.write_en(l2r_update_dirty_en[way_idx]),
+				.write_addr(l2r_update_dirty_set),
+				.write_data(l2r_update_dirty_value),
+				.clk(clk)
+			);
+			wire valid_write_en;
+			wire [6:0] valid_write_addr;
+			wire valid_write_data;
+			wire valid_read_data;
+			assign valid_write_en = (valid_reset_active ? 1'b1 : l2r_update_tag_en[way_idx]);
+			assign valid_write_addr = (valid_reset_active ? valid_reset_set : l2r_update_tag_set);
+			assign valid_write_data = (valid_reset_active ? 1'b0 : l2r_update_tag_valid);
+			sram_1r1w #(
+				.DATA_WIDTH(1),
+				.SIZE(128),
+				._sv2v_width_READ_DURING_WRITE(64),
+				.READ_DURING_WRITE("NEW_DATA")
+			) sram_valid(
+				.read_en(l2a_request_valid_gated),
+				.read_addr(l2a_request[582-:7]),
+				.read_data(valid_read_data),
+				.write_en(valid_write_en),
+				.write_addr(valid_write_addr),
+				.write_data(valid_write_data),
+				.clk(clk)
+			);
+			always @(posedge clk)
+				if (l2a_request_valid_gated)
+					if (l2r_update_tag_en[way_idx] && (l2r_update_tag_set == l2a_request[582-:7]))
+						l2t_valid[way_idx] <= l2r_update_tag_valid;
+					else
+						l2t_valid[way_idx] <= valid_read_data;
+		end
+	endgenerate
+	always @(posedge clk) begin
+		l2t_data_from_memory <= l2a_data_from_memory;
+		l2t_request <= l2a_request;
+		l2t_l2_fill <= l2a_l2_fill;
+		l2t_restarted_flush <= l2a_restarted_flush;
+	end
+	always @(posedge clk or posedge reset)
+		if (reset)
+			l2t_request_valid <= 0;
+		else
+			l2t_request_valid <= l2a_request_valid_gated;
+endmodule
