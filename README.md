@@ -32,8 +32,10 @@ Needs Verilator 5.x and Python 3.
 | threads | Thread 0 resumes threads 1-7; all eight run |
 | vector | Vector ALU, folded FP add/multiply, integer multiply, itof/ftoi, getlane |
 | modes | Injects single- and double-bit L1D upsets and checks NORMAL to PROTECTED to RESILIENT and back to NORMAL, correction, refetch and scrub |
+| resil | RESILIENT: dirty L2 line flushed to FRAM on entry, loads served from FRAM, stores written through, a corrupted L2 copy caught by the probe and repaired, exit after 2 clean probe windows |
 
 The testbench injects L1D bit flips when software writes to I/O 0x200 (single bit) or 0x204 (two adjacent bits),
-with data = `{bit[7:0], address[23:0]}`. Writing to I/O 0x100 ends a test.
+with data = `{bit[7:0], address[23:0]}`. I/O 0x208 (data = address) flips one bit of that line's L2 copy.
+Writing to I/O 0x100 ends a test. `sim/bench.sh` measures the cost of each mode.
 
 `sim/nasm.py` is a small assembler for the instruction subset the tests use; it is not a full Nyuzi toolchain.

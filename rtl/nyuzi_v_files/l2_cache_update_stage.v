@@ -17,6 +17,11 @@ module l2_cache_update_stage (
 	l2r_data_from_memory,
 	l2r_store_sync_success,
 	l2r_needs_writeback,
+	l2r_walk,
+	l2r_bypass_fill,
+	l2r_probe_check,
+	l2u_probe_error,
+	l2u_writethrough,
 	l2u_write_en,
 	l2u_write_addr,
 	l2u_write_data,
@@ -40,6 +45,11 @@ module l2_cache_update_stage (
 	input wire [255:0] l2r_data_from_memory;
 	input l2r_store_sync_success;
 	input l2r_needs_writeback;
+	input l2r_walk;
+	input l2r_bypass_fill;
+	input l2r_probe_check;
+	output wire l2u_probe_error;
+	output wire l2u_writethrough;
 	output wire l2u_write_en;
 	output wire [8:0] l2u_write_addr;
 	output wire [255:0] l2u_write_data;
@@ -60,7 +70,14 @@ module l2_cache_update_stage (
 		end
 	endgenerate
 	// FIX R3: fills and store hits are written in every mode (RESILIENT dropped them, losing stores).
-	assign l2u_write_en = l2r_request_valid && (l2r_l2_fill || (l2r_cache_hit && ((l2r_request[605-:3] == L2REQ_STORE) || (l2r_request[605-:3] == L2REQ_STORE_SYNC))));
+	// A RESILIENT bypass fill returns FRAM data to the core without allocating it in the L2.
+	// A probe also rewrites the L2 copy with the FRAM data, so a mismatched (corrupted) L2 line is
+	// repaired and is not served after the core leaves RESILIENT. With no mismatch it rewrites the same data.
+	assign l2u_write_en = l2r_request_valid && ((l2r_l2_fill && !l2r_bypass_fill) || l2r_probe_check || (l2r_cache_hit && ((l2r_request[605-:3] == L2REQ_STORE) || (l2r_request[605-:3] == L2REQ_STORE_SYNC))));
+	// RESILIENT probe: the L2 copy of a line that was just read from FRAM must match it.
+	assign l2u_probe_error = l2r_request_valid && l2r_probe_check && (l2r_data != l2r_data_from_memory);
+	// RESILIENT write-through: a store that updates the L2 is also written to FRAM right away.
+	assign l2u_writethrough = l2u_write_en && mode_resilient && update_data;
 	assign l2u_write_addr = l2r_hit_cache_idx;
 	localparam [2:0] L2REQ_DINVALIDATE = 6;
 	localparam [2:0] L2REQ_FLUSH = 4;
@@ -85,7 +102,7 @@ module l2_cache_update_stage (
 	always @(posedge clk or posedge reset)
 		if (reset)
 			l2_response_valid <= 0;
-		else if (l2r_request_valid && (((((l2r_cache_hit && (l2r_request[605-:3] != L2REQ_FLUSH)) || l2r_l2_fill) || completed_flush) || (l2r_request[605-:3] == L2REQ_DINVALIDATE)) || (l2r_request[605-:3] == L2REQ_IINVALIDATE)))
+		else if (l2r_request_valid && !l2r_walk && (((((l2r_cache_hit && (l2r_request[605-:3] != L2REQ_FLUSH)) || l2r_l2_fill) || completed_flush) || (l2r_request[605-:3] == L2REQ_DINVALIDATE)) || (l2r_request[605-:3] == L2REQ_IINVALIDATE)))
 			l2_response_valid <= 1;
 		else
 			l2_response_valid <= 0;

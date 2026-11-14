@@ -32,11 +32,24 @@ module l2_cache (
 	axi_m_rready,
 	axi_m_aclk,
 	axi_m_aresetn,
-	l2_perf_events
+	l2_perf_events,
+	l2_probe_error,
+	l2_walk_active
 );
 	input clk;
 	input reset;
 	input wire mode_resilient;
+	output wire l2_probe_error;
+	output wire l2_walk_active;
+	wire l2a_walk;
+	wire [1:0] l2a_walk_way;
+	wire l2t_walk;
+	wire [1:0] l2t_walk_way;
+	wire l2r_walk;
+	wire l2r_bypass_fill;
+	wire l2r_probe_check;
+	wire l2r_fill_done;
+	wire l2u_writethrough;
 	input [0:0] l2i_request_valid;
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
@@ -138,7 +151,11 @@ module l2_cache (
 		.l2bi_data_from_memory(l2bi_data_from_memory),
 		.l2bi_stall(l2bi_stall | l2r_data_stall),
 		.l2bi_collided_miss(l2bi_collided_miss),
-		.l2_pipe_busy(l2_pipe_busy)
+		.l2_pipe_busy(l2_pipe_busy),
+		.mode_resilient(mode_resilient),
+		.l2a_walk(l2a_walk),
+		.l2a_walk_way(l2a_walk_way),
+		.l2_walk_active(l2_walk_active)
 	);
 	l2_cache_tag_stage l2_cache_tag_stage(
 		.clk(clk),
@@ -149,6 +166,10 @@ module l2_cache (
 		.l2a_data_from_memory(l2a_data_from_memory),
 		.l2a_l2_fill(l2a_l2_fill),
 		.l2a_restarted_flush(l2a_restarted_flush),
+		.l2a_walk(l2a_walk),
+		.l2a_walk_way(l2a_walk_way),
+		.l2t_walk(l2t_walk),
+		.l2t_walk_way(l2t_walk_way),
 		.l2r_update_dirty_en(l2r_update_dirty_en),
 		.l2r_update_dirty_set(l2r_update_dirty_set),
 		.l2r_update_dirty_value(l2r_update_dirty_value),
@@ -181,6 +202,12 @@ module l2_cache (
 		.l2t_restarted_flush(l2t_restarted_flush),
 		.l2t_fill_way(l2t_fill_way),
 		.l2t_data_from_memory(l2t_data_from_memory),
+		.l2t_walk(l2t_walk),
+		.l2t_walk_way(l2t_walk_way),
+		.l2r_walk(l2r_walk),
+		.l2r_bypass_fill(l2r_bypass_fill),
+		.l2r_probe_check(l2r_probe_check),
+		.l2r_fill_done(l2r_fill_done),
 		.l2r_update_dirty_en(l2r_update_dirty_en),
 		.l2r_update_dirty_set(l2r_update_dirty_set),
 		.l2r_update_dirty_value(l2r_update_dirty_value),
@@ -223,6 +250,11 @@ module l2_cache (
 		.l2r_data_from_memory(l2r_data_from_memory),
 		.l2r_store_sync_success(l2r_store_sync_success),
 		.l2r_needs_writeback(l2r_needs_writeback),
+		.l2r_walk(l2r_walk),
+		.l2r_bypass_fill(l2r_bypass_fill),
+		.l2r_probe_check(l2r_probe_check),
+		.l2u_probe_error(l2_probe_error),
+		.l2u_writethrough(l2u_writethrough),
 		.l2u_write_en(l2u_write_en),
 		.l2u_write_addr(l2u_write_addr),
 		.l2u_write_data(l2u_write_data),
@@ -268,7 +300,11 @@ module l2_cache (
 		.l2r_request(l2r_request),
 		.l2bi_perf_l2_writeback(l2bi_perf_l2_writeback)
 	,
-		.l2_pipe_busy(l2_pipe_busy)
+		.l2_pipe_busy(l2_pipe_busy),
+		.l2r_walk(l2r_walk),
+		.l2r_fill_done(l2r_fill_done),
+		.l2u_writethrough(l2u_writethrough),
+		.l2u_write_data(l2u_write_data)
 	);
 	assign l2_perf_events = {l2r_perf_l2_hit, l2r_perf_l2_miss, l2bi_perf_l2_writeback};
 endmodule

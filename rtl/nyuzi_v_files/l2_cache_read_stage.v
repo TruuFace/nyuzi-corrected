@@ -17,6 +17,12 @@ module l2_cache_read_stage (
 	l2t_restarted_flush,
 	l2t_fill_way,
 	l2t_data_from_memory,
+	l2t_walk,
+	l2t_walk_way,
+	l2r_walk,
+	l2r_bypass_fill,
+	l2r_probe_check,
+	l2r_fill_done,
 	l2r_update_dirty_en,
 	l2r_update_dirty_set,
 	l2r_update_dirty_value,
@@ -59,6 +65,12 @@ module l2_cache_read_stage (
 	input l2t_restarted_flush;
 	input wire [1:0] l2t_fill_way;
 	input wire [255:0] l2t_data_from_memory;
+	input l2t_walk;
+	input wire [1:0] l2t_walk_way;
+	output reg l2r_walk;
+	output reg l2r_bypass_fill;
+	output reg l2r_probe_check;
+	output reg l2r_fill_done;
 	output wire [3:0] l2r_update_dirty_en;
 	output wire [6:0] l2r_update_dirty_set;
 	output wire l2r_update_dirty_value;
@@ -120,25 +132,43 @@ module l2_cache_read_stage (
 	localparam [2:0] L2REQ_DINVALIDATE = 6;
 	assign dinvalidate = l2t_request[605-:3] == L2REQ_DINVALIDATE;
 	genvar way_idx;
+	// RESILIENT, Austin's design (FIX R3 replaced; see FIXES.md):
+	//  - walk: a flush of one specific way (entry flush), addressed by set and way, not by tag.
+	//  - bypass: a data-cache load in RESILIENT always misses, so its data comes from FRAM. When the
+	//    FRAM data returns (fill pass) it is not allocated in the L2. If the L2 also holds that line,
+	//    the L2 copy is read and compared with the FRAM copy (probe); a mismatch is an error.
+	//  - fill_dup: a fill whose line is already in the L2 (possible when a bypass fill outlives the
+	//    mode) is served from the L2 copy, which may be newer, and does not allocate a second way.
+	wire [3:0] tag_match_oh;
+	wire raw_hit;
+	wire dload;
+	wire bypass;
+	wire bypass_fill;
+	wire fill_dup;
+	wire alloc_fill;
+	localparam [0:0] CT_DCACHE = 1'b1;
 	generate
 		for (way_idx = 0; way_idx < 4; way_idx = way_idx + 1) begin : hit_way_gen
-			assign hit_way_oh[way_idx] = (l2t_request[601-:19] == l2t_tag[(3 - way_idx) * 19+:19]) && l2t_valid[way_idx];
+			assign tag_match_oh[way_idx] = (l2t_request[601-:19] == l2t_tag[(3 - way_idx) * 19+:19]) && l2t_valid[way_idx];
+			assign hit_way_oh[way_idx] = l2t_walk ? ((l2t_walk_way == way_idx) && l2t_valid[way_idx]) : tag_match_oh[way_idx];
 		end
 	endgenerate
-	// FIX R3: RESILIENT disabled L2 hits. The L2 is write-back, so it holds the only copy of dirty
-	// lines: a forced miss refetched stale data from FRAM, the fill then allocated a second way with
-	// the same tag (duplicate tags), and the fill data was not written (see update stage). L2 hits
-	// stay enabled in every mode; RESILIENT's protection is the per-load L1D refetch.
-	assign cache_hit = |hit_way_oh && l2t_request_valid;
+	assign raw_hit = |hit_way_oh;
+	assign dload = (l2t_request[605-:3] == L2REQ_LOAD) && (l2t_request[602] == CT_DCACHE);
+	assign bypass = mode_resilient && dload && !l2t_walk;
+	assign bypass_fill = l2t_l2_fill && bypass;
+	assign fill_dup = l2t_l2_fill && !bypass && raw_hit;
+	assign alloc_fill = l2t_l2_fill && !bypass && !raw_hit;
+	assign cache_hit = l2t_request_valid && ((raw_hit && !bypass && !l2t_l2_fill) || fill_dup);
 	oh_to_idx #(.NUM_SIGNALS(4)) oh_to_idx_hit_way(
 		.one_hot(hit_way_oh),
 		.index(hit_way_idx)
 	);
-	assign read_address = {(l2t_l2_fill ? l2t_fill_way : hit_way_idx), l2t_request[582-:7]};
+	assign read_address = {(alloc_fill ? l2t_fill_way : hit_way_idx), l2t_request[582-:7]};
 	l2_data_1024x32_quad sram_l2_data(
 		.clk       (clk),
 		.reset     (reset),
-		.read_en   (l2t_request_valid && (cache_hit || l2t_l2_fill)),
+		.read_en   (l2t_request_valid && (cache_hit || alloc_fill || (bypass_fill && raw_hit))),
 		.read_addr (read_address),
 		.read_data (sram_read_data),
 		.read_valid(sram_read_valid),
@@ -151,9 +181,10 @@ module l2_cache_read_stage (
 	assign l2r_request_valid = sram_read_valid || valid_no_data_r;
 	assign l2r_data_stall    = sram_busy;
 	assign flush_first_pass = (l2t_request[605-:3] == L2REQ_FLUSH) && !l2t_restarted_flush;
-	assign update_dirty = l2t_request_valid && (l2t_l2_fill || (cache_hit && (store || flush_first_pass)));
+	assign update_dirty = l2t_request_valid && (alloc_fill || (cache_hit && (store || flush_first_pass)));
 	assign l2r_update_dirty_set = l2t_request[582-:7];
-	assign l2r_update_dirty_value = store;
+	// Stores in RESILIENT are written through to FRAM, so the line stays clean.
+	assign l2r_update_dirty_value = store && !mode_resilient;
 	genvar dirty_update_idx;
 	generate
 		for (dirty_update_idx = 0; dirty_update_idx < 4; dirty_update_idx = dirty_update_idx + 1) begin : dirty_update_gen
@@ -161,11 +192,11 @@ module l2_cache_read_stage (
 				input reg [1:0] inp;
 				sv2v_cast_2 = inp;
 			endfunction
-			assign l2r_update_dirty_en[dirty_update_idx] = update_dirty && (l2t_l2_fill ? l2t_fill_way == sv2v_cast_2(dirty_update_idx) : hit_way_oh[dirty_update_idx]);
+			assign l2r_update_dirty_en[dirty_update_idx] = update_dirty && (alloc_fill ? l2t_fill_way == sv2v_cast_2(dirty_update_idx) : hit_way_oh[dirty_update_idx]);
 		end
 	endgenerate
-	assign update_tag = l2t_l2_fill || (cache_hit && dinvalidate);
-	assign tag_update_way = (l2t_l2_fill ? l2t_fill_way : hit_way_idx);
+	assign update_tag = l2t_request_valid && (alloc_fill || (cache_hit && dinvalidate));
+	assign tag_update_way = (alloc_fill ? l2t_fill_way : hit_way_idx);
 	genvar tag_idx;
 	generate
 		for (tag_idx = 0; tag_idx < 4; tag_idx = tag_idx + 1) begin : tag_update_gen
@@ -187,7 +218,7 @@ module l2_cache_read_stage (
 	endfunction
 	assign request_sync_slot = sv2v_cast_3({l2t_request[612-:4], l2t_request[608-:3]});
 	assign can_store_sync = ((load_sync_address[request_sync_slot] == {l2t_request[601-:19], l2t_request[582-:7]}) && load_sync_address_valid[request_sync_slot]) && (l2t_request[605-:3] == L2REQ_STORE_SYNC);
-	assign hit_or_miss = (l2t_request_valid && (((l2t_request[605-:3] == L2REQ_STORE) || can_store_sync) || (l2t_request[605-:3] == L2REQ_LOAD))) && !l2t_l2_fill;
+	assign hit_or_miss = (l2t_request_valid && (((l2t_request[605-:3] == L2REQ_STORE) || can_store_sync) || (l2t_request[605-:3] == L2REQ_LOAD))) && !l2t_l2_fill && !l2t_walk;
 	// FIX B2: the L2 data array is a serialized SRAM that returns data several cycles after
 	// read_en. The request metadata used to be re-registered every cycle, so by the time
 	// read_valid arrived l2r_l2_fill/l2r_cache_hit/l2r_request described a different (idle)
@@ -198,9 +229,13 @@ module l2_cache_read_stage (
 		if (l2t_request_valid) begin
 			l2r_request <= l2t_request;
 			l2r_cache_hit <= cache_hit;
-			l2r_l2_fill <= l2t_l2_fill;
+			l2r_l2_fill <= alloc_fill || bypass_fill;
+			l2r_fill_done <= l2t_l2_fill;
+			l2r_bypass_fill <= bypass_fill;
+			l2r_probe_check <= bypass_fill && raw_hit;
+			l2r_walk <= l2t_walk;
 			l2r_writeback_tag <= l2t_tag[(3 - writeback_way) * 19+:19];
-			l2r_needs_writeback <= l2t_dirty[writeback_way] && l2t_valid[writeback_way];
+			l2r_needs_writeback <= l2t_dirty[writeback_way] && l2t_valid[writeback_way] && !bypass_fill && !fill_dup;
 			l2r_data_from_memory <= l2t_data_from_memory;
 			l2r_hit_cache_idx <= read_address;
 			l2r_restarted_flush <= l2t_restarted_flush;
@@ -221,7 +256,7 @@ module l2_cache_read_stage (
 			l2r_store_sync_success <= 1'b0;
 		end
 		else begin
-			valid_no_data_r <= l2t_request_valid && !(cache_hit || l2t_l2_fill);
+			valid_no_data_r <= l2t_request_valid && !(cache_hit || alloc_fill || (bypass_fill && raw_hit));
 			if (l2t_request_valid && (cache_hit || l2t_l2_fill)) begin
 				case (l2t_request[605-:3])
 					L2REQ_LOAD_SYNC: begin

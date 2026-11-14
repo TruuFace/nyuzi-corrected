@@ -12,6 +12,10 @@ module l2_cache_tag_stage (
 	l2a_data_from_memory,
 	l2a_l2_fill,
 	l2a_restarted_flush,
+	l2a_walk,
+	l2a_walk_way,
+	l2t_walk,
+	l2t_walk_way,
 	l2r_update_dirty_en,
 	l2r_update_dirty_set,
 	l2r_update_dirty_value,
@@ -44,6 +48,10 @@ module l2_cache_tag_stage (
 	input wire [255:0] l2a_data_from_memory;
 	input l2a_l2_fill;
 	input l2a_restarted_flush;
+	input l2a_walk;
+	input [1:0] l2a_walk_way;
+	output reg l2t_walk;
+	output reg [1:0] l2t_walk_way;
 	input [3:0] l2r_update_dirty_en;
 	input wire [6:0] l2r_update_dirty_set;
 	input l2r_update_dirty_value;
@@ -159,6 +167,8 @@ module l2_cache_tag_stage (
 		l2t_request <= l2a_request;
 		l2t_l2_fill <= l2a_l2_fill;
 		l2t_restarted_flush <= l2a_restarted_flush;
+		l2t_walk <= l2a_walk;
+		l2t_walk_way <= l2a_walk_way;
 	end
 	always @(posedge clk or posedge reset)
 		if (reset)

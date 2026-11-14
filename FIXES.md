@@ -51,11 +51,16 @@ How the issues were found:
 | A1 | NORMAL ignored uncorrectable errors when deciding to escalate. | Any uncorrectable error in a window also escalates NORMAL to PROTECTED. |
 | A2 | No scrubbing. A corrected error stayed in the array and was reported on every access, so the controller could never return to NORMAL. | PROTECTED/RESILIENT write the corrected line back into the L1D the next cycle. |
 | R1, R2 | RESILIENT forced every L1D load to miss and also blocked L1D refills, so a load could never complete (livelock until the probe windows dropped the mode). Store acks were also dropped, leaving stale L1D data. | Each load is forced to miss once; the refill brings a fresh copy from L2 and the replay hits it (per-thread flag). Refills and store acks are allowed in every mode. |
-| R3 | RESILIENT also disabled L2 hits and L2 writes. The L2 is write-back, so a forced miss refetched stale FRAM data, the fill allocated a second way with the same tag, and store data was dropped. | L2 hits and writes stay enabled in every mode. RESILIENT's protection is the per-load L1D refetch, plus correction. See design notes. |
+| R3 | RESILIENT also disabled L2 hits and L2 writes, meaning to read data from FRAM. But the L2 is write-back, so it can hold the only current copy of a line: a forced miss refetched stale FRAM data, the fill allocated a second way with the same tag, and store data was dropped. | Implemented as intended (Austin's design), made correct: (1) on entry to RESILIENT a walker flushes every dirty L2 line to FRAM; (2) stores in RESILIENT write through to FRAM and leave the L2 line clean; (3) data loads skip the L2 copy and read FRAM, without allocating a second copy; (4) if the L2 holds that line, its copy is compared with the FRAM data (probe). A mismatch counts as an error in the probe window, and the L2 copy is rewritten with the FRAM data; (5) after 2 clean probe windows of 4,096 accesses the mode steps down to PROTECTED and the caches are used again. A fill for a line that is already in the L2 no longer allocates a duplicate way. |
 
-Thresholds are unchanged: window 4096 accesses, probe window 64; NORMAL to PROTECTED at 1 corrected error,
+Thresholds: window 4096 accesses, probe window 4096 (was 64); NORMAL to PROTECTED at 1 corrected error,
 any uncorrectable error (new) or 256 misses; PROTECTED to RESILIENT at any uncorrectable or (4 corrected and 512 misses);
-3 clean windows back to NORMAL; 2 clean probe windows back to PROTECTED.
+3 clean windows back to NORMAL; 2 clean probe windows back to PROTECTED. A window is clean with 0 errors, and for
+NORMAL also fewer than 256 misses. Every window counts the same and the counts reset each window.
+
+Cost (sim/bench.sh, mode held fixed): NORMAL and PROTECTED are identical (112,924 cycles for 5,120 loads; 97,336 for
+the ALU loop). RESILIENT: 12,058,933 cycles for the same loads (about 107x, about 2,350 cycles per load, one 32 B SPI
+read each at SCK = clk/8); the ALU loop is unchanged. Instruction fetches still use the caches.
 
 ## 5. Other
 
@@ -71,8 +76,12 @@ any uncorrectable error (new) or 256 misses; PROTECTED to RESILIENT at any uncor
   but is large in SKY130 flip-flops; a future ASIC revision needs a different macro arrangement with proper stalls.
 - The L2 processes one request at a time (B2). Throughput is lower, but every L2 miss goes to a SPI FRAM that takes
   thousands of cycles, so L2 hit latency is not the bottleneck.
-- RESILIENT semantics changed (R3). Bypassing a write-back L2 cannot be made correct without flushing dirty lines
-  first. Options for later: refetch only clean L2 lines in place, or add ECC to the L2.
+- RESILIENT (R3) trusts FRAM, which is far less sensitive to upsets than SRAM. Instruction fetches still use the
+  L1I and L2. Loads cost one SPI line read each, so RESILIENT is a short emergency mode: leaving it takes at least
+  8,192 data accesses. A faster or quad SPI link would cut the cost directly.
+- A probe compares the L2 copy only when the line is present; a mismatch cannot tell which copy is wrong, so the
+  design trusts FRAM. If a load's FRAM read is still in flight when a store to the same line writes through, the
+  probe can report a false mismatch (rare; it only delays leaving RESILIENT).
 - NORMAL is detect-only, and escalation happens at the end of a 4096-access window, so a NORMAL-mode error is
   returned to software until the window closes. Escalating on the first event would remove that gap.
 - Not yet run through Yosys/OpenLane or on the ZC702. That is the next step.

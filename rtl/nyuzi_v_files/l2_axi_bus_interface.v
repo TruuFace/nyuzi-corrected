@@ -42,7 +42,11 @@ module l2_axi_bus_interface (
 	l2r_request_valid,
 	l2r_request,
 	l2bi_perf_l2_writeback,
-	l2_pipe_busy
+	l2_pipe_busy,
+	l2r_walk,
+	l2r_fill_done,
+	l2u_writethrough,
+	l2u_write_data
 );
 	input clk;
 	input reset;
@@ -87,6 +91,10 @@ module l2_axi_bus_interface (
 	input wire [612:0] l2r_request;
 	output wire l2bi_perf_l2_writeback;
 	input wire l2_pipe_busy;
+	input wire l2r_walk;
+	input wire l2r_fill_done;
+	input wire l2u_writethrough;
+	input wire [255:0] l2u_write_data;
 	localparam FIFO_SIZE = 8;
 	localparam L2REQ_LATENCY = 4;
 	localparam BURST_BEATS = 8;
@@ -135,7 +143,10 @@ module l2_axi_bus_interface (
 	assign l2bi_perf_l2_writeback = l2bi_perf_l2_writeback_r;
 	assign miss_addr = l2r_request[601-:26];
 	localparam [2:0] L2REQ_FLUSH = 4;
-	assign enqueue_writeback_request = (l2r_request_valid && l2r_needs_writeback) && ((((l2r_request[605-:3] == L2REQ_FLUSH) && l2r_cache_hit) && !l2r_restarted_flush) || l2r_l2_fill);
+	// Eviction or flush writeback (as before), or a RESILIENT write-through of the updated line.
+	// The two never coincide in RESILIENT: the entry flush leaves no dirty lines to evict.
+	wire evict_writeback = (l2r_request_valid && l2r_needs_writeback) && ((((l2r_request[605-:3] == L2REQ_FLUSH) && l2r_cache_hit) && !l2r_restarted_flush) || l2r_l2_fill);
+	assign enqueue_writeback_request = evict_writeback || l2u_writethrough;
 	localparam [2:0] L2REQ_LOAD = 0;
 	localparam [2:0] L2REQ_LOAD_SYNC = 1;
 	localparam [2:0] L2REQ_STORE = 2;
@@ -149,12 +160,13 @@ module l2_axi_bus_interface (
 		.clk(clk),
 		.reset(reset),
 		.enqueue_fill_request(enqueue_fill_request),
-		.l2r_l2_fill(l2r_l2_fill),
+		.l2r_l2_fill(l2r_fill_done),
 		.duplicate_request(duplicate_request)
 	);
-	assign writeback_fifo_in[289-:26] = {l2r_writeback_tag, miss_addr[6-:7]};
-	assign writeback_fifo_in[263-:CACHE_LINE_BITS] = l2r_data;
-	assign writeback_fifo_in[7] = l2r_request[605-:3] == L2REQ_FLUSH;
+	assign writeback_fifo_in[289-:26] = (evict_writeback ? {l2r_writeback_tag, miss_addr[6-:7]} : miss_addr);
+	assign writeback_fifo_in[263-:CACHE_LINE_BITS] = (evict_writeback ? l2r_data : l2u_write_data);
+	// Only a core flush waits for its writeback before answering; the entry-flush walk does not.
+	assign writeback_fifo_in[7] = evict_writeback && (l2r_request[605-:3] == L2REQ_FLUSH) && !l2r_walk;
 	assign writeback_fifo_in[6-:4] = l2r_request[612-:4];
 	assign writeback_fifo_in[2-:3] = l2r_request[608-:3];
 	sync_fifo #(

@@ -4,7 +4,7 @@
 cd "$(dirname "$0")"; mkdir -p out
 python3 nasm.py progs/bench.s out/bench.hex >/dev/null
 for m in 0 1 2; do
-  ./obj/vsim +CYCLES=6000000 +HEX=out/bench.hex +FORCEMODE=$m > out/bench_$m.log
+  ./obj/vsim +CYCLES=30000000 +HEX=out/bench.hex +FORCEMODE=$m > out/bench_$m.log
   python3 - "$m" <<'P'
 import re,sys
 m=int(sys.argv[1]); t={}

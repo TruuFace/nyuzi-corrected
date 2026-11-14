@@ -48,6 +48,8 @@ module tb;
       $display("[%0d] IOWRITE addr=%08x data=%08x", cycles, dut.nyuzi.io_address, dut.nyuzi.io_write_data);
       if (dut.nyuzi.io_address[15:0] == 16'h0200 || dut.nyuzi.io_address[15:0] == 16'h0204)
         inject(dut.nyuzi.io_write_data[23:0], dut.nyuzi.io_write_data[31:24], dut.nyuzi.io_address[15:0] == 16'h0204);
+      if (dut.nyuzi.io_address[15:0] == 16'h0208)
+        inject_l2(dut.nyuzi.io_write_data[23:0]);
       if (dut.nyuzi.io_address[15:0] == 16'h0100) begin
         $display("[%0d] TEST_DONE code=%08x", cycles, dut.nyuzi.io_write_data);
         done_at <= cycles;
@@ -112,6 +114,30 @@ module tb;
       $display("[%0d] INJECT addr=%06x way=%0d set=%0d bit=%0d %s", cycles, a, found, st, b, dbl ? "DOUBLE" : "SINGLE");
     end
   end endtask
+  // I/O write 0x208 (data = address): flip one bit of that line's copy in the L2 data SRAM.
+  // Used to check the RESILIENT probe (L2 copy compared with FRAM).
+  integer l2way, probe_err = 0;
+  reg [6:0] l2set;
+  reg [18:0] l2tag;
+  task inject_l2(input [23:0] a); begin
+    l2way = -1; l2set = a[11:5]; l2tag = {7'd0, a[23:12]};
+    if (dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[0].sram_valid.mem[l2set] && dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[0].sram_tags.mem[l2set] == l2tag) l2way = 0;
+    if (dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[1].sram_valid.mem[l2set] && dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[1].sram_tags.mem[l2set] == l2tag) l2way = 1;
+    if (dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[2].sram_valid.mem[l2set] && dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[2].sram_tags.mem[l2set] == l2tag) l2way = 2;
+    if (dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[3].sram_valid.mem[l2set] && dut.nyuzi.l2_cache.l2_cache_tag_stage.way_tags_gen[3].sram_tags.mem[l2set] == l2tag) l2way = 3;
+    if (l2way < 0) $display("[%0d] INJECT_L2 addr=%06x: line not in L2", cycles, a);
+    else begin
+      dut.nyuzi.l2_cache.l2_cache_read_stage.sram_l2_data.mac0.mem[{l2way[1:0], l2set, 1'b0}][0] = ~dut.nyuzi.l2_cache.l2_cache_read_stage.sram_l2_data.mac0.mem[{l2way[1:0], l2set, 1'b0}][0];
+      $display("[%0d] INJECT_L2 addr=%06x way=%0d set=%0d", cycles, a, l2way, l2set);
+    end
+  end endtask
+  integer tlo, thi;
+  initial begin if (!$value$plusargs("TLO=%d", tlo)) tlo = -1; if (!$value$plusargs("THI=%d", thi)) thi = -1; end
+  always @(posedge clk) if (cycles >= tlo && cycles <= thi) begin
+    if (dut.nyuzi.l2_cache.l2a_request_valid) $display("[%0d] L2A type=%0d ct=%0d addr=%07x fill=%0d walk=%0d", cycles, dut.nyuzi.l2_cache.l2a_request[605:603], dut.nyuzi.l2_cache.l2a_request[602], {dut.nyuzi.l2_cache.l2a_request[601:576],5'd0}, dut.nyuzi.l2_cache.l2a_l2_fill, dut.nyuzi.l2_cache.l2a_walk);
+    if (dut.nyuzi.l2_cache.l2r_request_valid) $display("[%0d] L2R hit=%0d fill=%0d byp=%0d probe=%0d wb=%0d", cycles, dut.nyuzi.l2_cache.l2r_cache_hit, dut.nyuzi.l2_cache.l2r_l2_fill, dut.nyuzi.l2_cache.l2r_bypass_fill, dut.nyuzi.l2_cache.l2r_probe_check, dut.nyuzi.l2_cache.l2r_needs_writeback);
+  end
+  always @(posedge clk) if (dut.nyuzi.l2_probe_error) begin probe_err = probe_err + 1; $display("[%0d] PROBE_ERROR", cycles); end
   // +FORCEMODE=n holds the execution mode at n (0 NORMAL, 1 PROTECTED, 2 RESILIENT) for cost measurements.
   always @(negedge clk) if (force_mode >= 0) dut.nyuzi.execution_mode_ctrl_u.execution_mode <= force_mode[1:0];
   task dump; begin
@@ -119,7 +145,7 @@ module tb;
       $display("FRAM %08x = %02x%02x%02x%02x", dump_addr + di, fram.mem[dump_addr+di+3], fram.mem[dump_addr+di+2], fram.mem[dump_addr+di+1], fram.mem[dump_addr+di]);
   end endtask
   task report; begin
-    $display("SUMMARY cycles=%0d sck_edges=%0d fram_reads=%0d fram_writes=%0d io_writes=%0d mode=%0d irq=%b corr_ev=%0d uncorr_ev=%0d mosi_setup_viol=%0d",
-      cycles, sck_edges, fram.reads, fram.writes, io_writes, dut.nyuzi.execution_mode, user_irq, corr_ev, uncorr_ev, fram.setup_viol);
+    $display("SUMMARY cycles=%0d sck_edges=%0d fram_reads=%0d fram_writes=%0d io_writes=%0d mode=%0d irq=%b corr_ev=%0d uncorr_ev=%0d probe_err=%0d mosi_setup_viol=%0d",
+      cycles, sck_edges, fram.reads, fram.writes, io_writes, dut.nyuzi.execution_mode, user_irq, corr_ev, uncorr_ev, probe_err, fram.setup_viol);
   end endtask
 endmodule

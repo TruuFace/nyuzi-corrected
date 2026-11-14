@@ -253,6 +253,8 @@ module nyuzi (
 	wire [0:0] adaptive_dcache_miss_event;
 	wire [0:0] adaptive_dcache_corr_error_event;
 	wire [0:0] adaptive_dcache_uncorr_error_event;
+	wire l2_probe_error;
+	wire l2_walk_active;
 	reg [31:0] adaptive_hit_events_this_cycle;
 	reg [31:0] adaptive_miss_events_this_cycle;
 	wire [31:0] adaptive_access_events_this_cycle;
@@ -282,7 +284,8 @@ module nyuzi (
 	reg [31:0] probe_window_corrected_error_count;
 	reg [31:0] probe_window_uncorrectable_error_count;
 	localparam [31:0] ADAPTIVE_WINDOW_SIZE = 32'd4096;
-	localparam [31:0] PROBE_WINDOW_SIZE = 32'd64;
+	// RESILIENT probe windows are the same size as the stats windows (4,096 L1D accesses).
+	localparam [31:0] PROBE_WINDOW_SIZE = 32'd4096;
 	assign software_override_en = 1'b0;
     assign adaptive_uncorr_error_out = |adaptive_dcache_uncorr_error_event;
     assign mode_change_out = mode_request_valid;
@@ -349,6 +352,8 @@ module nyuzi (
 		//.VPWR(vccd1),
 		//.VGND(vssd1),
 		.l2_perf_events(),
+		.l2_probe_error(l2_probe_error),
+		.l2_walk_active(l2_walk_active),
 		.clk(clk),
 		.reset(reset),
 		.mode_resilient(mode_resilient),
@@ -555,6 +560,9 @@ module nyuzi (
 					adaptive_uncorr_error_events_this_cycle = adaptive_uncorr_error_events_this_cycle + {{31 {1'b0}}, adaptive_dcache_uncorr_error_event[i] & (adaptive_dcache_hit_event[i] | adaptive_dcache_miss_event[i])};
 				end
 		end
+		// RESILIENT probe: the L2 copy of a line disagreed with FRAM. Counted like an
+		// uncorrectable error, so a probe window with a mismatch is not clean.
+		adaptive_uncorr_error_events_this_cycle = adaptive_uncorr_error_events_this_cycle + {{31 {1'b0}}, l2_probe_error};
 	end
 	assign adaptive_access_events_this_cycle = adaptive_hit_events_this_cycle + adaptive_miss_events_this_cycle;
 	always @(posedge clk or posedge reset)

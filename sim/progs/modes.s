@@ -47,8 +47,8 @@ p3:     load_32 s4, 0(s2)
 p3bad:  sub  s6, s6, 1
         bnz  s6, p3
         store_32 s7, 0x18(s1)
-# ---- phase 4: run 14000 loads (lets the controller step back down), then check both words
-        li   s6, 14000
+# ---- phase 4: run 26000 loads (lets the controller step back down), then check both words
+        li   s6, 26000
         move s7, s0
 p4:     load_32 s4, 0(s2)
         xor  s8, s4, s3
