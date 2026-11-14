@@ -58,9 +58,16 @@ any uncorrectable error (new) or 256 misses; PROTECTED to RESILIENT at any uncor
 3 clean windows back to NORMAL; 2 clean probe windows back to PROTECTED. A window is clean with 0 errors, and for
 NORMAL also fewer than 256 misses. Every window counts the same and the counts reset each window.
 
-Cost (sim/bench.sh, mode held fixed): NORMAL and PROTECTED are identical (112,924 cycles for 5,120 loads; 97,336 for
-the ALU loop). RESILIENT: 12,058,933 cycles for the same loads (about 107x, about 2,350 cycles per load, one 32 B SPI
-read each at SCK = clk/8); the ALU loop is unchanged. Instruction fetches still use the caches.
+Cost (sim/bench.sh, mode held fixed, SPI clock = system clock / 4): NORMAL and PROTECTED are identical (110,622 cycles
+for 5,120 loads; 96,186 for the ALU loop). RESILIENT: 6,152,491 cycles for the same loads (about 56x, about 1,200 cycles
+per load, one 32 B SPI read each); the ALU loop is unchanged. Instruction fetches still use the caches.
+At / 8 (the taped-out setting) RESILIENT was 12,058,933 cycles (about 107x).
+
+## 4b. SPI speed
+
+| ID | Change | Why |
+|---|---|---|
+| S5 | SPI clock raised from system clock / 8 (`CLK_DIV(4)`) to / 4 (`CLK_DIV(2)`) in `user_project_wrapper.v`. | Halves the cost of every FRAM access, which is what RESILIENT pays on each load. At the Caravel board's 10 MHz clock the SPI clock is 2.5 MHz, well inside SPI FRAM limits. `CLK_DIV(1)` (/ 2) breaks FRAM writes in the SPI engine and is not used. |
 
 ## 5. Other
 

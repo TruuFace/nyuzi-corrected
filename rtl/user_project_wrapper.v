@@ -179,7 +179,7 @@ module user_project_wrapper #(
     // -----------------------------------------------------------------------
     // AXI SPI Master — bridges L2 AXI bus to off-chip FRAM
     // -----------------------------------------------------------------------
-    axi_spi_master #(.CLK_DIV(4)) axi_spi_master (
+    axi_spi_master #(.CLK_DIV(2)) axi_spi_master (
         .clk(user_clock2),
         .reset(wb_rst_i),
         .axi_s_awaddr(axi_m_awaddr),
