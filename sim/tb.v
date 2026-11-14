@@ -20,6 +20,7 @@ module tb;
 
   spi_fram fram(.sck(io_out[32]), .cs_n(io_out[35]), .mosi(io_out[33]), .miso(miso));
 
+  integer force_mode;
   integer done_at = 0, drain = 200, dump_addr = 0, dump_len = 0, di;
   integer cycles = 0, max_cycles = 200000, reset_cycles = 20;
   integer sck_edges = 0, io_writes = 0, corr_ev = 0, uncorr_ev = 0;
@@ -34,6 +35,7 @@ module tb;
     if (!$value$plusargs("DUMP=%h", dump_addr)) dump_addr = 0;
     if (!$value$plusargs("DUMPLEN=%d", dump_len)) dump_len = 0;
     if ($value$plusargs("HEX=%s", hexfile)) $readmemh(hexfile, fram.mem);
+    if (!$value$plusargs("FORCEMODE=%d", force_mode)) force_mode = -1;
     repeat (reset_cycles) @(posedge clk);
     #1 rst = 0;
   end
@@ -110,6 +112,8 @@ module tb;
       $display("[%0d] INJECT addr=%06x way=%0d set=%0d bit=%0d %s", cycles, a, found, st, b, dbl ? "DOUBLE" : "SINGLE");
     end
   end endtask
+  // +FORCEMODE=n holds the execution mode at n (0 NORMAL, 1 PROTECTED, 2 RESILIENT) for cost measurements.
+  always @(negedge clk) if (force_mode >= 0) dut.nyuzi.execution_mode_ctrl_u.execution_mode <= force_mode[1:0];
   task dump; begin
     for (di = 0; di < dump_len; di = di + 4)
       $display("FRAM %08x = %02x%02x%02x%02x", dump_addr + di, fram.mem[dump_addr+di+3], fram.mem[dump_addr+di+2], fram.mem[dump_addr+di+1], fram.mem[dump_addr+di]);
