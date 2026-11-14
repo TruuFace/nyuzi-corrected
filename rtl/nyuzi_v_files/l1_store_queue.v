@@ -51,7 +51,7 @@ module l1_store_queue (
 	input dd_dinvalidate_en;
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [25:0] dd_store_addr;
 	input [31:0] dd_store_mask;
 	localparam CACHE_LINE_BITS = 256;

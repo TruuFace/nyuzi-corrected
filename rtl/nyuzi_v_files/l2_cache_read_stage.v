@@ -50,7 +50,7 @@ module l2_cache_read_stage (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [612:0] l2t_request;
 	input [0:3] l2t_valid;
 	input wire [75:0] l2t_tag;
@@ -184,16 +184,23 @@ module l2_cache_read_stage (
 	assign request_sync_slot = sv2v_cast_3({l2t_request[612-:4], l2t_request[608-:3]});
 	assign can_store_sync = ((load_sync_address[request_sync_slot] == {l2t_request[601-:19], l2t_request[582-:7]}) && load_sync_address_valid[request_sync_slot]) && (l2t_request[605-:3] == L2REQ_STORE_SYNC);
 	assign hit_or_miss = (l2t_request_valid && (((l2t_request[605-:3] == L2REQ_STORE) || can_store_sync) || (l2t_request[605-:3] == L2REQ_LOAD))) && !l2t_l2_fill;
-	always @(posedge clk) begin
-		l2r_request <= l2t_request;
-		l2r_cache_hit <= cache_hit;
-		l2r_l2_fill <= l2t_l2_fill;
-		l2r_writeback_tag <= l2t_tag[(3 - writeback_way) * 19+:19];
-		l2r_needs_writeback <= l2t_dirty[writeback_way] && l2t_valid[writeback_way];
-		l2r_data_from_memory <= l2t_data_from_memory;
-		l2r_hit_cache_idx <= read_address;
-		l2r_restarted_flush <= l2t_restarted_flush;
-	end
+	// FIX B2: the L2 data array is a serialized SRAM that returns data several cycles after
+	// read_en. The request metadata used to be re-registered every cycle, so by the time
+	// read_valid arrived l2r_l2_fill/l2r_cache_hit/l2r_request described a different (idle)
+	// cycle and the fill was never written or answered. Capture the metadata once, when the
+	// request is accepted, and hold it until the next request (the arbiter only lets one
+	// request into the pipeline at a time).
+	always @(posedge clk)
+		if (l2t_request_valid) begin
+			l2r_request <= l2t_request;
+			l2r_cache_hit <= cache_hit;
+			l2r_l2_fill <= l2t_l2_fill;
+			l2r_writeback_tag <= l2t_tag[(3 - writeback_way) * 19+:19];
+			l2r_needs_writeback <= l2t_dirty[writeback_way] && l2t_valid[writeback_way];
+			l2r_data_from_memory <= l2t_data_from_memory;
+			l2r_hit_cache_idx <= read_address;
+			l2r_restarted_flush <= l2t_restarted_flush;
+		end
 	always @(posedge clk or posedge reset)
 		if (reset) begin
 			begin : sv2v_autoblock_14

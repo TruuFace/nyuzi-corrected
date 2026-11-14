@@ -84,7 +84,7 @@ module dcache_tag_stage (
 	output reg [7:0] dt_mask_value;
 	output reg [2:0] dt_thread_idx;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	localparam DCACHE_TAG_BITS = 22;
 	output wire [31:0] dt_request_vaddr;
 	output wire [31:0] dt_request_paddr;
@@ -186,7 +186,7 @@ module dcache_tag_stage (
 				.READ_DURING_WRITE("NEW_DATA")
 			) sram_tags(
 				.read1_en(cache_load_en),
-				.read1_addr(request_addr_nxt[9-:4]),
+				.read1_addr(request_addr_nxt[8-:4]),
 				.read1_data(dt_tag[(3 - way_idx) * DCACHE_TAG_BITS+:DCACHE_TAG_BITS]),
 				.read2_en(l2i_snoop_en),
 				.read2_addr(l2i_snoop_set),
@@ -203,10 +203,10 @@ module dcache_tag_stage (
 					line_valid[l2i_dtag_update_set] <= l2i_dtag_update_valid;
 			always @(posedge clk) begin
 				if (cache_load_en)
-					if (l2i_dtag_update_en_oh[way_idx] && (l2i_dtag_update_set == request_addr_nxt[9-:4]))
+					if (l2i_dtag_update_en_oh[way_idx] && (l2i_dtag_update_set == request_addr_nxt[8-:4]))
 						dt_valid_r[way_idx] <= l2i_dtag_update_valid;
 					else
-						dt_valid_r[way_idx] <= line_valid[request_addr_nxt[9-:4]];
+						dt_valid_r[way_idx] <= line_valid[request_addr_nxt[8-:4]];
 				if (l2i_snoop_en)
 					if (l2i_dtag_update_en_oh[way_idx] && (l2i_dtag_update_set == l2i_snoop_set))
 						dt_snoop_valid_r[way_idx] <= l2i_dtag_update_valid;
@@ -261,7 +261,7 @@ module dcache_tag_stage (
 		.fill_set(l2i_dcache_lru_fill_set[3:0]),
 		.fill_way(dt_fill_lru[1:0]),
 		.access_en(lru_access_en),
-		.access_set(request_addr_nxt[9-:4]),
+		.access_set(request_addr_nxt[8-:4]),
 		.update_en(dd_update_lru_en),
 		.update_way(dd_update_lru_way[1:0]),
 		.clk(clk),

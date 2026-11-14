@@ -41,7 +41,7 @@ module l2_cache (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [612:0] l2i_request;
 	output wire [0:0] l2_ready;
 	output wire l2_response_valid;
@@ -74,6 +74,11 @@ module l2_cache (
 	wire l2a_l2_fill;
 	wire [612:0] l2a_request;
 	wire l2a_request_valid;
+	// FIX B1/B2: single-request L2 pipeline. Busy while initializing, while a request is in the
+	// arb/tag/read stages, while the serialized data SRAM is reading or writing, or while the
+	// update stage is writing a line.
+	wire l2t_init_busy;
+	wire l2_pipe_busy;
 	wire l2a_restarted_flush;
 	wire l2bi_collided_miss;
 	wire [255:0] l2bi_data_from_memory;
@@ -116,6 +121,7 @@ module l2_cache (
 	wire [8:0] l2u_write_addr;
 	wire [255:0] l2u_write_data;
 	wire l2u_write_en;
+	assign l2_pipe_busy = l2t_init_busy | l2a_request_valid | l2t_request_valid | l2r_data_stall | l2r_request_valid | l2u_write_en;
 	l2_cache_arb_stage l2_cache_arb_stage(
 		.clk(clk),
 		.reset(reset),
@@ -131,7 +137,8 @@ module l2_cache (
 		.l2bi_request(l2bi_request),
 		.l2bi_data_from_memory(l2bi_data_from_memory),
 		.l2bi_stall(l2bi_stall | l2r_data_stall),
-		.l2bi_collided_miss(l2bi_collided_miss)
+		.l2bi_collided_miss(l2bi_collided_miss),
+		.l2_pipe_busy(l2_pipe_busy)
 	);
 	l2_cache_tag_stage l2_cache_tag_stage(
 		.clk(clk),
@@ -159,7 +166,8 @@ module l2_cache (
 		.l2t_l2_fill(l2t_l2_fill),
 		.l2t_fill_way(l2t_fill_way),
 		.l2t_data_from_memory(l2t_data_from_memory),
-		.l2t_restarted_flush(l2t_restarted_flush)
+		.l2t_restarted_flush(l2t_restarted_flush),
+		.l2t_init_busy(l2t_init_busy)
 	);
 	l2_cache_read_stage l2_cache_read_stage(
 		.clk(clk),
@@ -259,6 +267,8 @@ module l2_cache (
 		.l2r_request_valid(l2r_request_valid),
 		.l2r_request(l2r_request),
 		.l2bi_perf_l2_writeback(l2bi_perf_l2_writeback)
+	,
+		.l2_pipe_busy(l2_pipe_busy)
 	);
 	assign l2_perf_events = {l2r_perf_l2_hit, l2r_perf_l2_miss, l2bi_perf_l2_writeback};
 endmodule

@@ -27,7 +27,7 @@ module l1_load_miss_queue (
 	input cache_miss;
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [25:0] cache_miss_addr;
 	input wire [2:0] cache_miss_thread_idx;
 	input cache_miss_sync;

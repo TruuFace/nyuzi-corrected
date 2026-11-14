@@ -144,7 +144,10 @@ module axi_spi_master (
                 // Collect all 8 AXI write beats before starting SPI
                 WR_BURST: begin
                     if (axi_s_wvalid) begin
-                        burst_buf[wr_beat] <= axi_s_wdata;
+                        // FIX S2: reads return burst_buf[7] first (beat 0 = lowest address), and
+                        // the SPI write sends burst_buf[7] first. Store write beats the same way
+                        // so a line written to FRAM reads back in the same word order.
+                        burst_buf[(BURST_WORDS - 1) - wr_beat] <= axi_s_wdata;
                         if (wr_beat == (BURST_WORDS - 1)) begin
                             wr_beat   <= 3'd0;
                             spi_cs_n  <= 1'b0;
@@ -268,13 +271,16 @@ module axi_spi_master (
                             spi_shift <= {spi_shift[6:0], 1'b0};
                             if (bit_cnt == 0) begin
                                 bit_cnt <= 3'd7;
-                                // Capture received byte
+                                // Capture received byte.
+                                // FIX S1: spi_rx is updated by a nonblocking assignment on this same
+                                // edge, so capturing spi_rx dropped the last bit (byte shifted right
+                                // by one, 0xA0 read as 0x50). Capture the completed byte directly.
                                 if (!is_write)
                                     case (byte_idx)
-                                        2'd3: burst_buf[burst_word][31:24] <= spi_rx;
-                                        2'd2: burst_buf[burst_word][23:16] <= spi_rx;
-                                        2'd1: burst_buf[burst_word][15:8]  <= spi_rx;
-                                        2'd0: burst_buf[burst_word][7:0]   <= spi_rx;
+                                        2'd3: burst_buf[burst_word][31:24] <= {spi_rx[6:0], spi_miso};
+                                        2'd2: burst_buf[burst_word][23:16] <= {spi_rx[6:0], spi_miso};
+                                        2'd1: burst_buf[burst_word][15:8]  <= {spi_rx[6:0], spi_miso};
+                                        2'd0: burst_buf[burst_word][7:0]   <= {spi_rx[6:0], spi_miso};
                                     endcase
 
                                 if (byte_idx == 2'd0) begin

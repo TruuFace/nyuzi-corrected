@@ -217,7 +217,7 @@ module nyuzi (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	wire [612:0] l2i_request;
 	wire [0:0] l2i_request_valid;
 	wire [7:0] of_suspend_thread_w;

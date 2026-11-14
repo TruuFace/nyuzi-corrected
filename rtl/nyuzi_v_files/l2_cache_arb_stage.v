@@ -16,7 +16,8 @@ module l2_cache_arb_stage (
 	l2bi_request,
 	l2bi_data_from_memory,
 	l2bi_stall,
-	l2bi_collided_miss
+	l2bi_collided_miss,
+	l2_pipe_busy
 );
 	input clk;
 	input reset;
@@ -24,7 +25,7 @@ module l2_cache_arb_stage (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [612:0] l2i_request;
 	output wire [0:0] l2_ready;
 	output reg l2a_request_valid;
@@ -37,11 +38,15 @@ module l2_cache_arb_stage (
 	input wire [255:0] l2bi_data_from_memory;
 	input l2bi_stall;
 	input l2bi_collided_miss;
+	input l2_pipe_busy;
 	wire can_accept_request;
 	wire [612:0] grant_request;
 	wire [0:0] grant_oh;
 	wire restarted_flush;
-	assign can_accept_request = !l2bi_request_valid && !l2bi_stall;
+	// FIX B1/B2: do not accept a new request while the L2 is initializing (tag stage valid walk)
+	// or while an earlier request is still in the tag/read/update pipeline. The data array is a
+	// multi-cycle serialized SRAM, so the pipeline handles one request at a time.
+	assign can_accept_request = !l2bi_request_valid && !l2bi_stall && !l2_pipe_busy;
 	localparam [2:0] L2REQ_FLUSH = 4;
 	assign restarted_flush = l2bi_request[605-:3] == L2REQ_FLUSH;
 	genvar request_idx;

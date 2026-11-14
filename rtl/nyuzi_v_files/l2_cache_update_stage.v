@@ -30,7 +30,7 @@ module l2_cache_update_stage (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [612:0] l2r_request;
 	input wire [255:0] l2r_data;
 	input l2r_cache_hit;

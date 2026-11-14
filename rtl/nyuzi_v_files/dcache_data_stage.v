@@ -93,7 +93,7 @@ module dcache_data_stage (
 	input wire [7:0] dt_mask_value;
 	input wire [2:0] dt_thread_idx;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	localparam DCACHE_TAG_BITS = 22;
 	input wire [31:0] dt_request_vaddr;
 	input wire [31:0] dt_request_paddr;
@@ -304,7 +304,7 @@ module dcache_data_stage (
 		case (dt_instruction[18-:4])
 			MEM_S, MEM_SX: unaligned_address = dt_request_paddr[0];
 			MEM_L, MEM_SYNC, MEM_SCGATH, MEM_SCGATH_M: unaligned_address = |dt_request_paddr[1:0];
-			MEM_BLOCK, MEM_BLOCK_M: unaligned_address = dt_request_paddr[5-:6] != 0;
+			MEM_BLOCK, MEM_BLOCK_M: unaligned_address = dt_request_paddr[4-:5] != 0;
 			default: unaligned_address = 0;
 		endcase
 	assign alignment_fault = (cached_access_req || io_access_req) && unaligned_address;
@@ -315,10 +315,10 @@ module dcache_data_stage (
 	assign any_fault = (((alignment_fault || privileged_op_fault) || page_fault) || supervisor_fault) || write_fault;
 	assign dd_store_en = (cached_store_req && !tlb_miss) && !any_fault;
 	assign dcache_request_addr = {dt_request_paddr[31:CACHE_LINE_OFFSET_WIDTH], {CACHE_LINE_OFFSET_WIDTH {1'b0}}};
-	assign cache_lane_idx = dt_request_paddr[5:2];
-	assign dd_store_bypass_addr = dt_request_paddr[31:CACHE_LINE_OFFSET_WIDTH];
+	assign cache_lane_idx = dt_request_paddr[4:2];
+	assign dd_store_bypass_addr = dt_request_paddr[30:CACHE_LINE_OFFSET_WIDTH];
 	assign dd_store_bypass_thread_idx = dt_thread_idx;
-	assign dd_store_addr = dt_request_paddr[31:CACHE_LINE_OFFSET_WIDTH];
+	assign dd_store_addr = dt_request_paddr[30:CACHE_LINE_OFFSET_WIDTH];
 	assign dd_store_sync = sync_access_req;
 	assign dd_store_thread_idx = dt_thread_idx;
 	assign dd_io_write_en = ((io_access_req && !dt_instruction[14]) && !tlb_miss) && !any_fault;
@@ -339,7 +339,7 @@ module dcache_data_stage (
 	genvar way_idx;
 	generate
 		for (way_idx = 0; way_idx < 4; way_idx = way_idx + 1) begin : hit_check_gen
-			assign way_hit_oh[way_idx] = (dt_request_paddr[31-:22] == dt_tag[(3 - way_idx) * DCACHE_TAG_BITS+:DCACHE_TAG_BITS]) && dt_valid[way_idx];
+			assign way_hit_oh[way_idx] = (dt_request_paddr[30-:22] == dt_tag[(3 - way_idx) * DCACHE_TAG_BITS+:DCACHE_TAG_BITS]) && dt_valid[way_idx];
 		end
 	endgenerate
 	always @(*) begin
@@ -438,7 +438,7 @@ module dcache_data_stage (
 		.READ_DURING_WRITE("NEW_DATA")
 	) l1d_data(
 		.read_en(cache_hit_raw && cached_load_req),
-		.read_addr({way_hit_idx, dt_request_paddr[9-:4]}),
+		.read_addr({way_hit_idx, dt_request_paddr[8-:4]}),
 		.read_data(raw_dd_load_data),
 		.write_en(l2i_ddata_update_en),
 		.write_addr({l2i_ddata_update_way, l2i_ddata_update_set}),
@@ -453,7 +453,7 @@ module dcache_data_stage (
 		.READ_DURING_WRITE("NEW_DATA")
 	) l1d_data_ecc(
 		.read_en(cache_hit_raw && cached_load_req),
-		.read_addr({way_hit_idx, dt_request_paddr[9-:4]}),
+		.read_addr({way_hit_idx, dt_request_paddr[8-:4]}),
 		.read_data(raw_dd_load_ecc),
 		.write_en(l2i_ddata_update_en),
 		.write_addr({l2i_ddata_update_way, l2i_ddata_update_set}),
@@ -598,9 +598,9 @@ module dcache_data_stage (
 	end
 	assign cache_force_miss = (mode_resilient && cached_load_req) || (mode_protected && protected_ecc_uncorrectable);
 	assign cache_hit = (cache_hit_raw && !cache_force_miss) && !protected_cache_anomaly;
-	assign cache_near_miss = ((((((!cache_hit_raw && dt_tlb_hit) && cached_load_req) && |l2i_dtag_update_en_oh) && (l2i_dtag_update_set == dt_request_paddr[9-:4])) && (l2i_dtag_update_tag == dt_request_paddr[31-:22])) && !sync_access_req) && !any_fault;
+	assign cache_near_miss = ((((((!cache_hit_raw && dt_tlb_hit) && cached_load_req) && |l2i_dtag_update_en_oh) && (l2i_dtag_update_set == dt_request_paddr[8-:4])) && (l2i_dtag_update_tag == dt_request_paddr[30-:22])) && !sync_access_req) && !any_fault;
 	assign dd_cache_miss = (((cached_load_req && !cache_hit) && dt_tlb_hit) && !cache_near_miss) && !any_fault;
-	assign dd_cache_miss_addr = dcache_request_addr[31:CACHE_LINE_OFFSET_WIDTH];
+	assign dd_cache_miss_addr = dcache_request_addr[30:CACHE_LINE_OFFSET_WIDTH];
 	assign dd_cache_miss_thread_idx = dt_thread_idx;
 	assign dd_cache_miss_sync = sync_access_req;
 	assign dd_update_lru_en = (cache_hit && cached_access_req) && !any_fault;

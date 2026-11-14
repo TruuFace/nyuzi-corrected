@@ -29,8 +29,11 @@ module sram_1r1w (
         always @(posedge clk) begin
                 if (write_en)
                         mem[write_addr] <= write_data;
+                // FIX M1: honor READ_DURING_WRITE = "NEW_DATA" (all instances use it), as the
+                // original Nyuzi sram_1r1w does. Without the bypass, a lookup in the same cycle
+                // as an update to the same set returned the old tag/valid/data.
                 if (read_en)
-                        read_data <= mem[read_addr];
+                        read_data <= (write_en && read_addr == write_addr) ? write_data : mem[read_addr];
         end
 endmodule
 `default_nettype wire

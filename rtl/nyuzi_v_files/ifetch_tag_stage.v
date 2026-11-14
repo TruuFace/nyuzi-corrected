@@ -62,7 +62,7 @@ module ifetch_tag_stage (
 	output reg ift_instruction_requested;
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	localparam ICACHE_TAG_BITS = 22;
 	output wire [31:0] ift_pc_paddr;
 	output wire [31:0] ift_pc_vaddr;
@@ -72,7 +72,7 @@ module ifetch_tag_stage (
 	output reg ift_tlb_executable;
 	output reg ift_tlb_supervisor;
 	output wire [87:0] ift_tag;
-	output reg [0:3] ift_valid;
+	output wire [0:3] ift_valid;
 	input l2i_icache_lru_fill_en;
 	input wire [3:0] l2i_icache_lru_fill_set;
 	input [3:0] l2i_itag_update_en;
@@ -243,7 +243,7 @@ module ifetch_tag_stage (
 				.READ_DURING_WRITE("NEW_DATA")
 			) sram_tags(
 				.read_en(cache_fetch_en),
-				.read_addr(pc_to_fetch[9-:4]),
+				.read_addr(pc_to_fetch[8-:4]),
 				.read_data(ift_tag[(3 - way_idx) * ICACHE_TAG_BITS+:ICACHE_TAG_BITS]),
 				.write_en(l2i_itag_update_en[way_idx]),
 				.write_addr(l2i_itag_update_set),
@@ -265,7 +265,7 @@ module ifetch_tag_stage (
 				.READ_DURING_WRITE("NEW_DATA")
 			) sram_valid(
 				.read_en(cache_fetch_en),
-				.read_addr(pc_to_fetch[9-:4]),
+				.read_addr(pc_to_fetch[8-:4]),
 				.read_data(valid_read_data),
 				.write_en(valid_write_en),
 				.write_addr(valid_write_addr),
@@ -273,11 +273,11 @@ module ifetch_tag_stage (
 				.*
 			);
 
-			always @(posedge clk)
-				if (l2i_itag_update_en[way_idx] && (l2i_itag_update_set == pc_to_fetch[9-:4]))
-					ift_valid[way_idx] <= l2i_itag_update_valid;
-				else
-					ift_valid[way_idx] <= valid_read_data;
+			// FIX L1V: sram_valid registers its output in the same cycle as ift_tag. The extra
+			// register made ift_valid one lookup late (it described the previous fetch), so lines
+			// looked invalid right after a fill and refetches looped. Same-cycle updates are
+			// covered by the NEW_DATA bypass in sram_1r1w.
+			assign ift_valid[way_idx] = valid_read_data;
 		end
 	endgenerate
 
@@ -337,7 +337,7 @@ module ifetch_tag_stage (
 		.fill_set(l2i_icache_lru_fill_set[3:0]),
 		.fill_way(ift_fill_lru[1:0]),
 		.access_en(cache_fetch_en),
-		.access_set(pc_to_fetch[9-:4]),
+		.access_set(pc_to_fetch[8-:4]),
 		.update_en(ifd_update_lru_en),
 		.update_way(ifd_update_lru_way[1:0]),
 		.*

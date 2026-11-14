@@ -59,7 +59,7 @@ module ifetch_data_stage (
 	input ift_instruction_requested;
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	localparam ICACHE_TAG_BITS = 22;
 	input wire [31:0] ift_pc_paddr;
 	input wire [31:0] ift_pc_vaddr;
@@ -111,7 +111,7 @@ module ifetch_data_stage (
 	wire [255:0] fetched_cache_line;
 	wire [31:0] fetched_word;
 	localparam CACHE_LINE_WORDS = 8;
-	wire [3:0] cache_lane_idx;
+	wire [2:0] cache_lane_idx;
 	wire alignment_fault;
 	wire squash_instruction;
 	reg ocd_halt_latched;
@@ -119,7 +119,7 @@ module ifetch_data_stage (
 	genvar way_idx;
 	generate
 		for (way_idx = 0; way_idx < 4; way_idx = way_idx + 1) begin : hit_check_gen
-			assign way_hit_oh[way_idx] = (ift_pc_paddr[31-:22] == ift_tag[(3 - way_idx) * ICACHE_TAG_BITS+:ICACHE_TAG_BITS]) && ift_valid[way_idx];
+			assign way_hit_oh[way_idx] = (ift_pc_paddr[30-:22] == ift_tag[(3 - way_idx) * ICACHE_TAG_BITS+:ICACHE_TAG_BITS]) && ift_valid[way_idx];
 		end
 	endgenerate
 	assign cache_hit = |way_hit_oh && ift_tlb_hit;
@@ -127,9 +127,9 @@ module ifetch_data_stage (
 		.one_hot(way_hit_oh),
 		.index(way_hit_idx)
 	);
-	assign ifd_near_miss = ((((!cache_hit && ift_tlb_hit) && ift_instruction_requested) && |l2i_itag_update_en) && (l2i_itag_update_set == ift_pc_paddr[9-:4])) && (l2i_itag_update_tag == ift_pc_paddr[31-:22]);
+	assign ifd_near_miss = ((((!cache_hit && ift_tlb_hit) && ift_instruction_requested) && |l2i_itag_update_en) && (l2i_itag_update_set == ift_pc_paddr[8-:4])) && (l2i_itag_update_tag == ift_pc_paddr[30-:22]);
 	assign ifd_cache_miss = (((!cache_hit && ift_tlb_hit) && ift_instruction_requested) && !ifd_near_miss) && !squash_instruction;
-	assign ifd_cache_miss_paddr = {ift_pc_paddr[31-:22], ift_pc_paddr[9-:4]};
+	assign ifd_cache_miss_paddr = {ift_pc_paddr[30-:22], ift_pc_paddr[8-:4]};
 	assign ifd_cache_miss_thread_idx = ift_thread_idx;
 	assign alignment_fault = ift_pc_paddr[1:0] != 0;
 	sram_1r1w #(
@@ -139,14 +139,14 @@ module ifetch_data_stage (
 		.READ_DURING_WRITE("NEW_DATA")
 	) sram_l1i_data(
 		.read_en(cache_hit && ift_instruction_requested),
-		.read_addr({way_hit_idx, ift_pc_paddr[9-:4]}),
+		.read_addr({way_hit_idx, ift_pc_paddr[8-:4]}),
 		.read_data(fetched_cache_line),
 		.write_en(l2i_idata_update_en),
 		.write_addr({l2i_idata_update_way, l2i_idata_update_set}),
 		.write_data(l2i_idata_update_data),
 		.clk(clk)
 	);
-	assign cache_lane_idx = ~ifd_pc[5:2];
+	assign cache_lane_idx = ~ifd_pc[4:2];
 	assign fetched_word = fetched_cache_line[32 * cache_lane_idx+:32];
 	assign ifd_instruction = (ocd_halt_latched ? ocd_inject_inst : {fetched_word[7:0], fetched_word[15:8], fetched_word[23:16], fetched_word[31:24]});
 	assign ifd_update_lru_en = cache_hit && ift_instruction_requested;

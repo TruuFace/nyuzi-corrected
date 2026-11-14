@@ -29,7 +29,8 @@ module l2_cache_tag_stage (
 	l2t_l2_fill,
 	l2t_fill_way,
 	l2t_data_from_memory,
-	l2t_restarted_flush
+	l2t_restarted_flush,
+	l2t_init_busy
 );
 	input clk;
 	input reset;
@@ -38,7 +39,7 @@ module l2_cache_tag_stage (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [612:0] l2a_request;
 	input wire [255:0] l2a_data_from_memory;
 	input l2a_l2_fill;
@@ -54,22 +55,26 @@ module l2_cache_tag_stage (
 	input wire l2r_update_lru_hit_way;
 	output reg l2t_request_valid;
 	output reg [612:0] l2t_request;
-	output reg [0:3] l2t_valid;
+	output wire [0:3] l2t_valid;
 	output wire [75:0] l2t_tag;
 	output wire [0:3] l2t_dirty;
 	output reg l2t_l2_fill;
 	output wire l2t_fill_way;
 	output reg [255:0] l2t_data_from_memory;
 	output reg l2t_restarted_flush;
-	localparam VALID_RESET_BITS = 7;
-	reg [6:0] valid_reset_ctr;
+	output wire l2t_init_busy;
+	// FIX K4: walk all 128 sets (was 64: ctr[6] ended the walk, set = ctr[5:0]).
+	localparam VALID_RESET_BITS = 8;
+	reg [7:0] valid_reset_ctr;
 	wire valid_reset_active;
 	wire [6:0] valid_reset_set;
-	assign valid_reset_active = ~valid_reset_ctr[6];
-	assign valid_reset_set = valid_reset_ctr[5:0];
+	assign valid_reset_active = ~valid_reset_ctr[7];
+	assign valid_reset_set = valid_reset_ctr[6:0];
+	// FIX B1: tell the arbiter the L2 is still initializing so it does not ack requests it would drop.
+	assign l2t_init_busy = valid_reset_active;
 	always @(posedge clk or posedge reset)
 		if (reset)
-			valid_reset_ctr <= {7 {1'sb0}};
+			valid_reset_ctr <= {8 {1'sb0}};
 		else if (valid_reset_active)
 			valid_reset_ctr <= valid_reset_ctr + 1'b1;
 	wire l2a_request_valid_gated;
@@ -140,12 +145,11 @@ module l2_cache_tag_stage (
 				.write_data(valid_write_data),
 				.clk(clk)
 			);
-			always @(posedge clk)
-				if (l2a_request_valid_gated)
-					if (l2r_update_tag_en[way_idx] && (l2r_update_tag_set == l2a_request[582-:7]))
-						l2t_valid[way_idx] <= l2r_update_tag_valid;
-					else
-						l2t_valid[way_idx] <= valid_read_data;
+			// FIX L2V: sram_valid already registers its output in the same cycle as l2t_request.
+			// Registering it again made l2t_valid describe the previous lookup, so a line that had
+			// just been filled looked invalid (and vice versa). Same-cycle updates are covered by
+			// the NEW_DATA bypass in sram_1r1w.
+			assign l2t_valid[way_idx] = valid_read_data;
 		end
 	endgenerate
 	always @(posedge clk) begin

@@ -86,7 +86,7 @@ module l1_l2_interface (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [549:0] l2_response;
 	input wire [1:0] execution_mode;
 	input wire mode_normal;
@@ -314,7 +314,10 @@ module l1_l2_interface (
 	localparam [2:0] L2RSP_DINVALIDATE_ACK = 4;
 	assign response_dinvalidate = response_stage2[541-:3] == L2RSP_DINVALIDATE_ACK;
 	localparam [2:0] L2RSP_STORE_ACK = 1;
-	assign dcache_refill_update_en = (ack_for_me && (((response_stage2[541-:3] == L2RSP_LOAD_ACK) && (response_stage2[538] == CT_DCACHE)) || (response_stage2[541-:3] == L2RSP_STORE_ACK))) && dcache_refill_allowed;
+	// FIX R1: in RESILIENT mode, load refills are still blocked, but a store ack must still update
+	// a line that is already present in the L1D. Otherwise the L1D keeps the pre-store data and
+	// returns it after the core drops back to PROTECTED or NORMAL.
+	assign dcache_refill_update_en = ack_for_me && ((((response_stage2[541-:3] == L2RSP_LOAD_ACK) && (response_stage2[538] == CT_DCACHE)) && dcache_refill_allowed) || ((response_stage2[541-:3] == L2RSP_STORE_ACK) && (dcache_refill_allowed || |snoop_hit_way_oh)));
 	assign dcache_invalidate_update_en = (response_stage2_valid && response_dinvalidate) && |snoop_hit_way_oh;
 	assign dcache_update_en = dcache_refill_update_en || dcache_invalidate_update_en;
 	assign l2i_dtag_update_en_oh = dupdate_way_oh & {4 {dcache_update_en}};

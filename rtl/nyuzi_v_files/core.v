@@ -74,7 +74,7 @@ module core (
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
 	localparam CACHE_LINE_BITS = 256;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [549:0] l2_response;
 	output wire l2i_request_valid;
 	output wire [612:0] l2i_request;

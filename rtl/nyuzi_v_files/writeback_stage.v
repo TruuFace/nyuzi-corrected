@@ -95,7 +95,7 @@ module writeback_stage (
 	input wire [7:0] dd_lane_mask;
 	input wire [2:0] dd_thread_idx;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	localparam DCACHE_TAG_BITS = 22;
 	input wire [31:0] dd_request_vaddr;
 	input wire [2:0] dd_subcycle;
@@ -143,7 +143,7 @@ module writeback_stage (
 	output reg wb_perf_interrupt;
 	wire [31:0] mem_load_lane;
 	localparam CACHE_LINE_WORDS = 8;
-	wire [3:0] mem_load_lane_idx;
+	wire [2:0] mem_load_lane_idx;
 	reg [7:0] byte_aligned;
 	reg [15:0] half_aligned;
 	wire [31:0] swapped_word_value;
@@ -262,7 +262,7 @@ module writeback_stage (
 		end
 	endgenerate
 	assign memory_op = dd_instruction[18-:4];
-	assign mem_load_lane_idx = ~dd_request_vaddr[2+:4];
+	assign mem_load_lane_idx = ~dd_request_vaddr[2+:3];
 	assign mem_load_lane = bypassed_read_data[mem_load_lane_idx * 32+:32];
 	always @(*)
 		case (dd_request_vaddr[1:0])

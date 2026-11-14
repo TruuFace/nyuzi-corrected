@@ -17,7 +17,7 @@ module l2_cache_pending_miss_cam (
 	input request_valid;
 	localparam NUM_VECTOR_LANES = 8;
 	localparam CACHE_LINE_BYTES = 32;
-	localparam CACHE_LINE_OFFSET_WIDTH = 6;
+	localparam CACHE_LINE_OFFSET_WIDTH = 5;
 	input wire [25:0] request_addr;
 	input enqueue_fill_request;
 	input l2r_l2_fill;
