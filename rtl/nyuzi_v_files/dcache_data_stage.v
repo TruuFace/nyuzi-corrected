@@ -677,6 +677,26 @@ module dcache_data_stage (
 			else if (cache_hit)
 				resilient_refetched[dt_thread_idx] <= 1'b0;
 		end
+	// PROTECTED: check, then use. NORMAL hands raw cache data straight to the register file and
+	// only counts ECC errors, so the SECDED corrector is off its load path. In PROTECTED a load's
+	// first read is a check pass: SECDED runs on the line, a 1-bit error is scrubbed (A2) and a
+	// 2-bit error invalidates the line (E3). The load is then rolled back and replayed, and the
+	// replay reads the checked line. The data is never used until it has been checked. The price is
+	// one replay per load, which is the speed difference between NORMAL and PROTECTED.
+	reg [7:0] protected_verified;
+	wire protected_check_pass = mode_protected && cached_load_req && !sync_access_req && dt_tlb_hit && !any_fault
+		&& cache_hit_raw && !protected_cache_anomaly && !protected_verified[dt_thread_idx];
+	always @(posedge clk or posedge reset)
+		if (reset)
+			protected_verified <= 8'd0;
+		else if (!mode_protected)
+			protected_verified <= 8'd0;
+		else if (cached_load_req && !sync_access_req && dt_tlb_hit && !any_fault) begin
+			if (protected_check_pass)
+				protected_verified[dt_thread_idx] <= 1'b1;
+			else if (cache_hit)
+				protected_verified[dt_thread_idx] <= 1'b0;
+		end
 	assign cache_force_miss = resilient_force;
 	assign cache_hit = (cache_hit_raw && !cache_force_miss) && !protected_cache_anomaly;
 	assign cache_near_miss = ((((((!cache_hit_raw && dt_tlb_hit) && cached_load_req) && |l2i_dtag_update_en_oh) && (l2i_dtag_update_set == dt_request_paddr[8-:4])) && (l2i_dtag_update_tag == dt_request_paddr[30-:22])) && !sync_access_req) && !any_fault;
@@ -740,7 +760,7 @@ module dcache_data_stage (
 		end
 		else begin
 			dd_instruction_valid <= dt_instruction_valid && !squash_instruction;
-			dd_rollback_en_r <= ((cached_load_req && !cache_hit) && dt_tlb_hit) && !any_fault;
+			dd_rollback_en_r <= ((((cached_load_req && !cache_hit) && dt_tlb_hit) && !any_fault) || protected_check_pass);
 			dd_suspend_thread <= (((cached_load_req && dt_tlb_hit) && !cache_hit) && !cache_near_miss) && !any_fault;
 			dd_trap <= any_fault || tlb_miss;
 			dd_perf_dcache_hit <= ((cached_load_req && !any_fault) && !tlb_miss) && cache_hit;

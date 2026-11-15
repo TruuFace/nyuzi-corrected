@@ -58,10 +58,16 @@ any uncorrectable error (new) or 256 misses; PROTECTED to RESILIENT at any uncor
 3 clean windows back to NORMAL; 2 clean probe windows back to PROTECTED. A window is clean with 0 errors, and for
 NORMAL also fewer than 256 misses. Every window counts the same and the counts reset each window.
 
-Cost (sim/bench.sh, mode held fixed, SPI clock = system clock / 4): NORMAL and PROTECTED are identical (110,622 cycles
-for 5,120 loads; 96,186 for the ALU loop). RESILIENT: 6,152,491 cycles for the same loads (about 56x, about 1,200 cycles
+Cost (sim/bench.sh, mode held fixed, SPI clock = system clock / 4): NORMAL 110,622 cycles for 5,120 loads, PROTECTED
+156,702 (1.42x, see P1); 96,186 for the ALU loop in every mode. RESILIENT: 6,152,491 cycles for the same loads (about 56x, about 1,200 cycles
 per load, one 32 B SPI read each); the ALU loop is unchanged. Instruction fetches still use the caches.
 At / 8 (the taped-out setting) RESILIENT was 12,058,933 cycles (about 107x).
+
+## 4a. NORMAL vs PROTECTED
+
+| ID | Change | Why |
+|---|---|---|
+| P1 | PROTECTED now checks each load before using it. A load's first L1D read is a check pass: SECDED runs on the line, a 1-bit error is scrubbed and a 2-bit error invalidates the line. The load is rolled back and replayed, and the replay uses the checked line (per-thread flag `protected_verified` in `dcache_data_stage.v`). | Before this, PROTECTED corrected in the same cycle the data arrived, so NORMAL and PROTECTED ran at exactly the same speed and NORMAL had no reason to exist. Now NORMAL keeps the corrector off its load path (detect and count only) and PROTECTED never uses unchecked data. Cost: one replay per load, 156,702 vs 110,622 cycles on the load benchmark (1.42x, one thread). Each load reads the L1D twice in PROTECTED, so a 4,096-access window holds 2,048 loads, the same as RESILIENT. |
 
 ## 4b. SPI speed
 
