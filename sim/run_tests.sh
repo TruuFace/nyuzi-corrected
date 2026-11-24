@@ -14,7 +14,7 @@ verilator --binary --timing -j 8 -O1 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTID
 mkdir -p out
 fail=0
 check() { if grep -q "$2" out/$1.log; then echo "PASS  $1  ($3)"; else echo "FAIL  $1  ($3)"; fail=1; fi; }
-for p in smoke evict threads vector modes resil; do python3 nasm.py progs/$p.s out/$p.hex >/dev/null; done
+for p in smoke evict threads vector modes resil tmr; do python3 nasm.py progs/$p.s out/$p.hex >/dev/null; done
 ./$OBJ/vsim +CYCLES=200000  +HEX=out/smoke.hex +DUMP=1000 +DUMPLEN=64 > out/smoke.log
 check smoke   "FRAM 0000103c = a500000f" "boot from FRAM, ALU, branches, L1D/L2, write-back to FRAM"
 ./$OBJ/vsim +CYCLES=2000000 +HEX=out/evict.hex > out/evict.log
@@ -38,5 +38,12 @@ grep -q "addr=00000010 data=a1a1a1a1" out/resil.log && grep -q "addr=00000014 da
   grep -q "FRAM 00005820 = c3c3c3c3" out/resil.log && echo ok > out/resil.ok || true
 [ -f out/resil.ok ] && echo "PASS  resil  (RESILIENT: entry flush, loads from FRAM, write-through, L2 probe and repair, exit)" || { echo "FAIL  resil"; fail=1; }
 rm -f out/resil.ok
+./$OBJ/vsim +CYCLES=3000000 +HEX=out/tmr.hex > out/tmr.log
+[ "$(grep -c TMR_FLIP out/tmr.log)" = 4 ] && [ "$(grep -c TMR_RESYNC out/tmr.log)" = 4 ] && \
+  grep -q "addr=00000010 data=00001770" out/tmr.log && grep -q "addr=00000014 data=00004e20" out/tmr.log && \
+  [ "$(grep -c "MODE_REQ" out/tmr.log)" = 2 ] && grep -q "MODE_REQ -> 1 (current 0)" out/tmr.log && \
+  grep -q "MODE_REQ -> 0 (current 1)" out/tmr.log && echo ok > out/tmr.ok || true
+[ -f out/tmr.ok ] && echo "PASS  tmr    (single-copy upsets masked and resynced; step-down unaffected)" || { echo "FAIL  tmr"; fail=1; }
+rm -f out/tmr.ok
 grep -h "mosi_setup_viol=[1-9]" out/*.log && { echo "FAIL  SPI MOSI setup violations"; fail=1; } || true
 exit $fail

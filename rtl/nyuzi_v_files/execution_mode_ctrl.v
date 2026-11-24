@@ -7,6 +7,7 @@ module execution_mode_ctrl (
 	software_override_mode,
 	debug_override_en,
 	debug_override_mode,
+	execution_mode_voted,
 	execution_mode,
 	mode_normal,
 	mode_protected,
@@ -20,6 +21,8 @@ module execution_mode_ctrl (
 	input wire [1:0] software_override_mode;
 	input wire debug_override_en;
 	input wire [1:0] debug_override_mode;
+	// TMR: hold the majority value, so a copy that was upset is corrected on the next clock.
+	input wire [1:0] execution_mode_voted;
 	output reg [1:0] execution_mode;
 	output reg mode_normal;
 	output reg mode_protected;
@@ -29,7 +32,7 @@ module execution_mode_ctrl (
 	localparam [1:0] MODE_RESILIENT = 2'b10;
 	reg [1:0] next_execution_mode;
 	always @(*) begin
-		next_execution_mode = execution_mode;
+		next_execution_mode = execution_mode_voted;
 		if (debug_override_en)
 			next_execution_mode = debug_override_mode;
 		else if (software_override_en)

@@ -33,9 +33,11 @@ Needs Verilator 5.x and Python 3.
 | vector | Vector ALU, folded FP add/multiply, integer multiply, itof/ftoi, getlane |
 | modes | Injects single- and double-bit L1D upsets and checks NORMAL to PROTECTED to RESILIENT and back to NORMAL, correction, refetch and scrub |
 | resil | RESILIENT: dirty L2 line flushed to FRAM on entry, loads served from FRAM, stores written through, a corrupted L2 copy caught by the probe and repaired, exit after 2 clean probe windows |
+| tmr | Upsets single copies of the TMR mode controller (two mode registers, two healthy-window counters, in NORMAL and in PROTECTED): the voted mode never changes, each copy resyncs on the next clock, and the step-down from PROTECTED still takes three clean windows |
 
 The testbench injects L1D bit flips when software writes to I/O 0x200 (single bit) or 0x204 (two adjacent bits),
 with data = `{bit[7:0], address[23:0]}`. I/O 0x208 (data = address) flips one bit of that line's L2 copy.
-Writing to I/O 0x100 ends a test. `sim/bench.sh` measures the cost of each mode.
+I/O 0x20C upsets one copy of the TMR mode controller: data[9:8] = copy, data[4] = target (0 mode register,
+1 healthy-window counter), data[2:0] = bit. Writing to I/O 0x100 ends a test. `sim/bench.sh` measures the cost of each mode.
 
 `sim/nasm.py` is a small assembler for the instruction subset the tests use; it is not a full Nyuzi toolchain.

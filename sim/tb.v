@@ -154,7 +154,44 @@ module tb;
     end
   end
   // +FORCEMODE=n holds the execution mode at n (0 NORMAL, 1 PROTECTED, 2 RESILIENT) for cost measurements.
-  always @(negedge clk) if (force_mode >= 0) dut.nyuzi.execution_mode_ctrl_u.execution_mode <= force_mode[1:0];
+  always @(negedge clk) if (force_mode >= 0) begin
+    dut.nyuzi.mode_ctrl_tmr.emc0.execution_mode <= force_mode[1:0];
+    dut.nyuzi.mode_ctrl_tmr.emc1.execution_mode <= force_mode[1:0];
+    dut.nyuzi.mode_ctrl_tmr.emc2.execution_mode <= force_mode[1:0];
+  end
+  // I/O write 0x20C: upset one copy of the TMR mode controller.
+  //   data[9:8] = copy (0-2), data[7:4] = target (0 mode register, 1 healthy-window counter), data[2:0] = bit.
+  // The flip is applied on the following falling edge so the DUT's own clock edge cannot overwrite it.
+  reg tmr_pend = 0;
+  reg [31:0] tmr_data;
+  integer tmr_flips = 0;
+  reg last_mismatch = 0;
+  always @(posedge clk) if (!rst && dut.nyuzi.io_write_en && dut.nyuzi.io_address[15:0] == 16'h020c) begin
+    tmr_pend <= 1; tmr_data <= dut.nyuzi.io_write_data;
+  end
+  always @(negedge clk) if (tmr_pend) begin
+    tmr_pend <= 0;
+    tmr_flips <= tmr_flips + 1;
+    case ({tmr_data[9:8], tmr_data[4]})
+      3'b000: dut.nyuzi.mode_ctrl_tmr.emc0.execution_mode[tmr_data[0]] <= ~dut.nyuzi.mode_ctrl_tmr.emc0.execution_mode[tmr_data[0]];
+      3'b010: dut.nyuzi.mode_ctrl_tmr.emc1.execution_mode[tmr_data[0]] <= ~dut.nyuzi.mode_ctrl_tmr.emc1.execution_mode[tmr_data[0]];
+      3'b100: dut.nyuzi.mode_ctrl_tmr.emc2.execution_mode[tmr_data[0]] <= ~dut.nyuzi.mode_ctrl_tmr.emc2.execution_mode[tmr_data[0]];
+      3'b001: dut.nyuzi.mode_ctrl_tmr.amm0.healthy_window_count[tmr_data[1:0]] <= ~dut.nyuzi.mode_ctrl_tmr.amm0.healthy_window_count[tmr_data[1:0]];
+      3'b011: dut.nyuzi.mode_ctrl_tmr.amm1.healthy_window_count[tmr_data[1:0]] <= ~dut.nyuzi.mode_ctrl_tmr.amm1.healthy_window_count[tmr_data[1:0]];
+      3'b101: dut.nyuzi.mode_ctrl_tmr.amm2.healthy_window_count[tmr_data[1:0]] <= ~dut.nyuzi.mode_ctrl_tmr.amm2.healthy_window_count[tmr_data[1:0]];
+      default: ;
+    endcase
+    $display("[%0d] TMR_FLIP copy=%0d %s bit=%0d", cycles, tmr_data[9:8], tmr_data[4] ? "healthy_count" : "mode_reg", tmr_data[2:0]);
+  end
+  always @(posedge clk) if (!rst) begin
+    last_mismatch <= dut.nyuzi.mode_ctrl_tmr.tmr_mismatch;
+    if (dut.nyuzi.mode_ctrl_tmr.tmr_mismatch && !last_mismatch)
+      $display("[%0d] TMR_MISMATCH modes=%0d,%0d,%0d voted=%0d healthy=%0d,%0d,%0d", cycles,
+        dut.nyuzi.mode_ctrl_tmr.mode_0, dut.nyuzi.mode_ctrl_tmr.mode_1, dut.nyuzi.mode_ctrl_tmr.mode_2, dut.nyuzi.execution_mode,
+        dut.nyuzi.mode_ctrl_tmr.healthy_0, dut.nyuzi.mode_ctrl_tmr.healthy_1, dut.nyuzi.mode_ctrl_tmr.healthy_2);
+    if (!dut.nyuzi.mode_ctrl_tmr.tmr_mismatch && last_mismatch)
+      $display("[%0d] TMR_RESYNC voted=%0d", cycles, dut.nyuzi.execution_mode);
+  end
   task dump; begin
     for (di = 0; di < dump_len; di = di + 4)
       $display("FRAM %08x = %02x%02x%02x%02x", dump_addr + di, fram.mem[dump_addr+di+3], fram.mem[dump_addr+di+2], fram.mem[dump_addr+di+1], fram.mem[dump_addr+di]);

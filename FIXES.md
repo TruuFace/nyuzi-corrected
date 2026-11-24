@@ -75,6 +75,12 @@ At / 8 (the taped-out setting) RESILIENT was 12,058,933 cycles (about 107x).
 |---|---|---|
 | S5 | SPI clock raised from system clock / 8 (`CLK_DIV(4)`) to / 4 (`CLK_DIV(2)`) in `user_project_wrapper.v`. | Halves the cost of every FRAM access, which is what RESILIENT pays on each load. At the Caravel board's 10 MHz clock the SPI clock is 2.5 MHz, well inside SPI FRAM limits. `CLK_DIV(1)` (/ 2) breaks FRAM writes in the SPI engine and is not used. |
 
+## 4c. TMR on the mode controller
+
+| ID | Change | Why |
+|---|---|---|
+| TMR | New `mode_controller_tmr.v`: three copies of `adaptive_mode_manager` (window decision logic, healthy-window counter, request registers) and three copies of `execution_mode_ctrl` (mode register). The mode-change request, requested mode, healthy-window counter and mode register are each majority-voted bit by bit, and the core sees only voted values. Every copy computes its next state from the voted state (`healthy_window_count_voted`, `execution_mode_voted` ports), so an upset copy is back in agreement on the next clock. `tmr_mismatch` output is high while any copy disagrees. | One upset in the controller could otherwise drop the core to NORMAL while the cache still holds errors. Cost: 8 flip-flops plus the window comparators per copy. The window statistics counters in `nyuzi.v` feed all three copies and are not triplicated. With TMR added, all six tests and the cost benchmark give cycle-for-cycle the same logs as before. |
+
 ## 5. Other
 
 | ID | Problem | Fix |

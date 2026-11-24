@@ -27,6 +27,8 @@ module adaptive_mode_manager (
 	probe_window_corrected_error_count,
 	probe_window_uncorrectable_error_count,
 	execution_mode,
+	healthy_window_count_voted,
+	healthy_window_count_out,
 	mode_change_request,
 	requested_mode
 );
@@ -44,6 +46,10 @@ module adaptive_mode_manager (
 	input wire [31:0] probe_window_corrected_error_count;
 	input wire [31:0] probe_window_uncorrectable_error_count;
 	input wire [1:0] execution_mode;
+	// TMR: each copy updates its own counter from the majority of the three copies, so a
+	// copy that was upset is brought back into agreement on the next clock.
+	input wire [2:0] healthy_window_count_voted;
+	output wire [2:0] healthy_window_count_out;
 	output reg mode_change_request;
 	output reg [1:0] requested_mode;
 	localparam [1:0] MODE_NORMAL = 2'b00;
@@ -56,6 +62,7 @@ module adaptive_mode_manager (
 	localparam [2:0] HEALTHY_WINDOWS_TO_NORMAL = 3'd3;
 	localparam [2:0] HEALTHY_WINDOWS_TO_PROTECT = 3'd2;
 	reg [2:0] healthy_window_count;
+	assign healthy_window_count_out = healthy_window_count;
 	reg normal_to_protected;
 	reg protected_to_resilient;
 	reg protected_to_normal;
@@ -85,6 +92,8 @@ module adaptive_mode_manager (
 		else begin
 			mode_change_request <= 1'b0;
 			requested_mode <= execution_mode;
+			// TMR: by default every copy reloads the voted count (overridden below on a window).
+			healthy_window_count <= healthy_window_count_voted;
 			case (execution_mode)
 				MODE_NORMAL:
 					if (stats_window_valid) begin
@@ -102,26 +111,26 @@ module adaptive_mode_manager (
 							requested_mode <= MODE_RESILIENT;
 						end
 						else if (protected_to_normal) begin
-							if (healthy_window_count >= (HEALTHY_WINDOWS_TO_NORMAL - 1'b1)) begin
+							if (healthy_window_count_voted >= (HEALTHY_WINDOWS_TO_NORMAL - 1'b1)) begin
 								healthy_window_count <= 3'd0;
 								mode_change_request <= 1'b1;
 								requested_mode <= MODE_NORMAL;
 							end
 							else
-								healthy_window_count <= healthy_window_count + 3'd1;
+								healthy_window_count <= healthy_window_count_voted + 3'd1;
 						end
 						else
 							healthy_window_count <= 3'd0;
 				MODE_RESILIENT:
 					if (probe_window_valid)
 						if (resilient_to_protected) begin
-							if (healthy_window_count >= (HEALTHY_WINDOWS_TO_PROTECT - 1'b1)) begin
+							if (healthy_window_count_voted >= (HEALTHY_WINDOWS_TO_PROTECT - 1'b1)) begin
 								healthy_window_count <= 3'd0;
 								mode_change_request <= 1'b1;
 								requested_mode <= MODE_PROTECTED;
 							end
 							else
-								healthy_window_count <= healthy_window_count + 3'd1;
+								healthy_window_count <= healthy_window_count_voted + 3'd1;
 						end
 						else
 							healthy_window_count <= 3'd0;
@@ -417,7 +426,9 @@ module nyuzi (
 		.ocd_data_update(ocd_data_update),
 		.data_to_host(data_to_host)
 	);
-	adaptive_mode_manager adaptive_mode_manager_u(
+	// Adaptive mode controller with triple modular redundancy (three copies of the decision
+	// logic and of the mode register, majority-voted). The window statistics feed all three.
+	mode_controller_tmr mode_ctrl_tmr(
 		.clk(clk),
 		.reset(reset),
 		.stats_window_valid(stats_window_valid),
@@ -431,23 +442,17 @@ module nyuzi (
 		.probe_window_hit_count(probe_window_hit_count),
 		.probe_window_corrected_error_count(probe_window_corrected_error_count),
 		.probe_window_uncorrectable_error_count(probe_window_uncorrectable_error_count),
-		.execution_mode(execution_mode),
-		.mode_change_request(mode_request_valid),
-		.requested_mode(mode_request_from_adaptive)
-	);
-	execution_mode_ctrl execution_mode_ctrl_u(
-		.clk(clk),
-		.reset(reset),
-		.mode_request_valid(mode_request_valid),
-		.mode_request_from_adaptive(mode_request_from_adaptive),
 		.software_override_en(software_override_en),
 		.software_override_mode(software_override_mode),
 		.debug_override_en(debug_override_en),
 		.debug_override_mode(debug_override_mode),
+		.mode_request_valid(mode_request_valid),
+		.mode_request_from_adaptive(mode_request_from_adaptive),
 		.execution_mode(execution_mode),
 		.mode_normal(mode_normal),
 		.mode_protected(mode_protected),
-		.mode_resilient(mode_resilient)
+		.mode_resilient(mode_resilient),
+		.tmr_mismatch()
 	);
 	assign data_to_host = cr_data_to_host[0];
 	genvar core_idx;
