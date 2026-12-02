@@ -1,9 +1,8 @@
-# Note for GPT: TMR on the adaptive mode controller
+# TMR on the adaptive mode controller: change notes
 
 Context: this is the corrected RTL for the adaptive radiation-resilient Nyuzi (not the taped-out
 design). The taped-out design has a single, unprotected mode controller. This change adds triple
-modular redundancy (TMR) to the mode controller only. Austin may already have his own TMR version
-on his machine; compare the two before merging and keep one.
+modular redundancy (TMR) to the mode controller only.
 
 ## What changed
 
